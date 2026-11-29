@@ -41,6 +41,7 @@ from datetime import datetime, timedelta, timezone
 
 import requests
 
+import reembolso_reglas as reglas
 from db import get_connection, release_connection
 
 logger = logging.getLogger(__name__)
@@ -81,8 +82,10 @@ FORMATOS = {
                       "vigencia_horas": 48, "archivo": "Solicitud_desafiliacion"},
 }
 MAX_DESAFILIAR = 5             # usuarios que el cliente puede indicar en una solicitud de desafiliación
-# Reembolso: hoja 2 llenada por el médico y comprobantes (fotos o PDF)
-CATEGORIAS_ADJUNTO = {"medico": ("Hoja del médico tratante", 4), "sustento": ("Comprobantes y sustentos", 20)}
+# Reembolso: documentos del checklist según el tipo de reembolso (fotos o PDF). Catálogo y reglas: reembolso_reglas.py
+CATEGORIAS_ADJUNTO = {k: (v["etiqueta"], v["maximo"]) for k, v in reglas.DOCUMENTOS.items()}
+MAX_ADJUNTOS_TOTAL = 80
+ESPERA_LECTURAS_SEG = 25        # al firmar, espera como máximo esto a que termine la lectura (IA) de los adjuntos
 BANCOS = {"BCP": "Banco de Crédito BCP", "BBVA": "BBVA Continental", "INTERBANK": "Interbank",
           "SCOTIABANK": "Scotiabank", "OTRO": "Otro"}
 # Dígitos del N° de cuenta según la nota 1 del formato de reembolso: {banco: {tipo_cuenta: dígitos}}
@@ -562,9 +565,9 @@ def texto_chat(url: str, vence: str, formato: str = "SINIESTRALIDAD") -> str:
                 "Complétala aquí desde tu celular (toma unos 3 minutos): sube la foto de tu documento, completa tus "
                 f"datos y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
     if formato == "REEMBOLSO":
-        return ("📄 Completa tu *Solicitud de Reembolso* desde tu celular (toma unos 5 minutos): sube la foto de tu "
-                "documento, completa tus datos y la forma de pago, adjunta la hoja llenada por tu médico y tus "
-                f"comprobantes, y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
+        return ("📄 Completa tu *Solicitud de Reembolso* desde tu celular (toma unos 8 minutos): sube la foto de tu "
+                "documento, completa tus datos y la forma de pago, elige el tipo de reembolso, adjunta los documentos "
+                f"que te pedimos según ese tipo y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
     if formato == "RENOVACION":
         return ("📄 Para completar la renovación de tu contrato necesitamos tu *Constancia de Aceptación* firmada. "
                 "Hazlo aquí desde tu celular (toma unos 2 minutos): sube la foto de tu documento, revisa tus datos y "
@@ -656,18 +659,20 @@ def datos_cliente(token: str) -> dict:
         "formato": sol["formato"], "titulo": FORMATOS[sol["formato"]]["titulo"],
         "adjuntos": _adjuntos_publicos(sol["adjuntos"]),
         "max_adjuntos": {k: v[1] for k, v in CATEGORIAS_ADJUNTO.items()},
+        "reembolso": reglas.catalogo_publico() if sol["formato"] == "REEMBOLSO" else None,
     }}
 
 
 def _adjuntos_publicos(adjuntos: list) -> list:
-    """Lo que ve el cliente de sus adjuntos (sin la ruta del bucket)."""
-    return [{"id": a.get("id"), "categoria": a.get("categoria"), "nombre": a.get("nombre") or "archivo",
+    """Lo que ve el cliente de sus adjuntos (sin la ruta del bucket). `doc` = documento del checklist."""
+    return [{"id": a.get("id"), "doc": reglas.doc_de(a), "nombre": a.get("nombre") or "archivo",
              "pdf": a.get("tipo") == "application/pdf"} for a in adjuntos if isinstance(a, dict)]
 
 
 def guardar_adjunto(token: str, categoria: str, contenido: bytes, extension: str, content_type: str,
                     nombre: str) -> dict:
-    """Reembolso: guarda una foto o PDF (hoja del médico o comprobante)."""
+    """Reembolso: guarda una foto o PDF de un documento del checklist. `categoria` es la clave del documento
+    (reembolso_reglas.DOCUMENTOS): hoja del médico, receta, factura de medicamentos, epicrisis, etc."""
     if categoria not in CATEGORIAS_ADJUNTO:
         return {"status": 400, "body": {"ok": False, "motivo": "Tipo de archivo inválido."}}
     conn = get_connection()
@@ -682,10 +687,14 @@ def guardar_adjunto(token: str, categoria: str, contenido: bytes, extension: str
                 conn.rollback()
                 return {"status": 400, "body": {"ok": False, "motivo": "Este formato no lleva adjuntos."}}
             etiqueta, maximo = CATEGORIAS_ADJUNTO[categoria]
-            if sum(1 for a in sol["adjuntos"] if a.get("categoria") == categoria) >= maximo:
+            if sum(1 for a in sol["adjuntos"] if reglas.doc_de(a) == categoria) >= maximo:
                 conn.rollback()
                 return {"status": 400, "body": {"ok": False,
                                                 "motivo": f"Llegaste al máximo de archivos en «{etiqueta}» ({maximo})."}}
+            if len(sol["adjuntos"]) >= MAX_ADJUNTOS_TOTAL:
+                conn.rollback()
+                return {"status": 400, "body": {"ok": False,
+                                                "motivo": f"Llegaste al máximo de archivos por solicitud ({MAX_ADJUNTOS_TOTAL})."}}
             ruta = f"webchat/siniestralidad/{sol['id']}/{uuid.uuid4().hex}.{extension}"
             try:
                 SUBIR(ruta, contenido, content_type)
@@ -693,13 +702,14 @@ def guardar_adjunto(token: str, categoria: str, contenido: bytes, extension: str
                 conn.rollback()
                 logger.exception("siniestralidad: no se pudo subir el adjunto (solicitud %s)", sol["id"])
                 return {"status": 500, "body": {"ok": False, "motivo": "No pudimos guardar el archivo. Intenta de nuevo."}}
-            nuevo = {"id": uuid.uuid4().hex[:12], "categoria": categoria, "ruta": ruta, "tipo": content_type,
-                     "nombre": _limpio(nombre, 80) or ("documento." + extension)}
+            # `doc` = documento del checklist; `categoria` = grupo ('medico' | 'sustento') que ya usaba la tabla
+            nuevo = {"id": uuid.uuid4().hex[:12], "doc": categoria, "categoria": reglas.grupo_documento(categoria),
+                     "ruta": ruta, "tipo": content_type, "nombre": _limpio(nombre, 80) or ("documento." + extension)}
             adjuntos = sol["adjuntos"] + [nuevo]
             cur.execute("UPDATE solicitudes_siniestralidad SET adjuntos = %s WHERE id = %s",
                         (json.dumps(adjuntos, ensure_ascii=False), sol["id"]))
         conn.commit()
-        threading.Thread(target=_procesar_comprobante, args=(sol["id"], nuevo, contenido, content_type, categoria),
+        threading.Thread(target=_procesar_comprobante, args=(sol["id"], nuevo, contenido, content_type),
                          daemon=True).start()
     except Exception:  # noqa: BLE001
         conn.rollback()
@@ -881,14 +891,37 @@ Mira la imagen y responde SOLO un JSON con:
  "legible": true|false,
  "tipo": "FACTURA"|"BOLETA"|"RECIBO"|"OTRO",
  "ruc_emisor": "RUC del emisor, 11 dígitos",
+ "ruc_receptor": "RUC del cliente o receptor al que se emitió, 11 dígitos; vacío si no aparece",
+ "receptor_nombre": "nombre o razón social del cliente o receptor al que se emitió",
+ "es_manual": true|false (true si está llenado a mano o es un talonario físico, no un comprobante electrónico),
+ "sello_cancelado": true|false (true solo si se ve un sello o texto de CANCELADO estampado en el comprobante),
  "serie": "serie tal como aparece, por ejemplo F001 o B001",
  "numero": "número correlativo tal como aparece",
  "fecha": "fecha de emisión en formato AAAA-MM-DD",
  "moneda": "PEN"|"USD"|"OTRO",
+ "subtotal": número con punto decimal (valor de venta u operación gravada, antes del IGV; null si no aparece),
  "monto_total": número con punto decimal (importe total a pagar),
  "igv": número con punto decimal (IGV; 0 si no aparece),
- "concepto": "descripción principal del servicio o producto, máximo 200 caracteres"}
+ "concepto": "descripción principal del servicio o producto, máximo 200 caracteres",
+ "items": [{"descripcion": "texto del ítem tal como aparece, máximo 100 caracteres",
+            "cantidad": número o null, "precio_unitario": número o null,
+            "importe": número con punto decimal (importe de esa línea)}]}
+En "items" copia TODAS las líneas del detalle del comprobante, una por ítem, en el mismo orden y sin inventar ninguna;
+si el comprobante no detalla ítems, devuelve una lista vacía. Los números van sin símbolo de moneda ni separador de miles.
 Si un dato no se lee, déjalo como cadena vacía o null. No inventes datos."""
+_PROMPT_MEDICO = """Eres un lector de documentos médicos peruanos (hoja del médico o del odontólogo tratante de una
+solicitud de reembolso, con o sin odontograma, receta, orden de exámenes, orden de terapia o informe médico). Mira la
+imagen y responde SOLO un JSON con:
+{"es_documento_medico": true|false,
+ "legible": true|false,
+ "paciente_nombre": "nombre completo del paciente tal como aparece",
+ "fecha": "fecha de la consulta o de emisión en formato AAAA-MM-DD",
+ "diagnostico": "diagnóstico o impresión diagnóstica, máximo 150 caracteres",
+ "cie10": "código CIE10 si aparece (por ejemplo J00), vacío si no aparece",
+ "cmp": "número de CMP del médico si aparece, vacío si no aparece",
+ "tiene_firma_y_sello": true|false (true solo si se ven la firma Y el sello del profesional),
+ "cargo_emisor": "MEDICO"|"TERAPISTA"|"TECNOLOGO"|"OTRO"|"NO_SE_VE" (quién emite el documento, según su sello o cargo)}
+Si un dato no se lee, déjalo como cadena vacía. No inventes datos."""
 _RE_FECHA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
 
@@ -899,47 +932,94 @@ def _numero_o_none(valor):
         return None
 
 
-def leer_comprobante(contenido: bytes, content_type: str) -> dict | None:
-    """Lee una factura, boleta o recibo con Gemini. None si falla o tarda más de OCR_TIEMPO_MAX_SEG."""
+def _leer_json(prompt: str, contenido: bytes, content_type: str, max_tokens: int, que: str) -> dict | None:
+    """Lee una foto o PDF con Gemini y devuelve el JSON. None si falla o tarda más de OCR_TIEMPO_MAX_SEG."""
     def _leer():
         import planes
         from google.genai import types
         r, _modelo = planes._generar([types.Part.from_bytes(data=contenido, mime_type=content_type or "image/jpeg"),
-                                      _PROMPT_COMPROBANTE], paciencia=10, temperature=0,
-                                     response_mime_type="application/json", max_output_tokens=600)
+                                      prompt], paciencia=10, temperature=0,
+                                     response_mime_type="application/json", max_output_tokens=max_tokens)
         texto = re.sub(r"^```(?:json)?|```$", "", (r.text or "").strip()).strip()
         return json.loads(texto)
     try:
         d = _ocr_pool.submit(_leer).result(timeout=OCR_TIEMPO_MAX_SEG)
     except FuturoTimeout:
-        logger.warning("reembolso: la lectura del comprobante tardó más de %s s", OCR_TIEMPO_MAX_SEG)
+        logger.warning("reembolso: la lectura de %s tardó más de %s s", que, OCR_TIEMPO_MAX_SEG)
         return None
     except Exception:  # noqa: BLE001
-        logger.warning("reembolso: no se pudo leer el comprobante", exc_info=True)
+        logger.warning("reembolso: no se pudo leer %s", que, exc_info=True)
         return None
-    if not isinstance(d, dict):
+    return d if isinstance(d, dict) else None
+
+
+def _fecha_iso(valor) -> str:
+    f = str(valor or "")[:10]
+    return f if _RE_FECHA_ISO.match(f) else ""
+
+
+def leer_comprobante(contenido: bytes, content_type: str) -> dict | None:
+    """Lee una factura, boleta o recibo con Gemini. None si falla o tarda más de OCR_TIEMPO_MAX_SEG."""
+    d = _leer_json(_PROMPT_COMPROBANTE, contenido, content_type, 3000, "el comprobante")
+    if d is None:
         return None
     tipo = str(d.get("tipo") or "").upper()
     ruc = re.sub(r"\D", "", str(d.get("ruc_emisor") or ""))
-    fecha = str(d.get("fecha") or "")[:10]
+    ruc_receptor = re.sub(r"\D", "", str(d.get("ruc_receptor") or ""))
     moneda = str(d.get("moneda") or "").upper()
     return {"es_comprobante": bool(d.get("es_comprobante")), "legible": bool(d.get("legible", True)),
             "tipo": tipo if tipo in ("FACTURA", "BOLETA", "RECIBO") else "OTRO",
             "ruc_emisor": ruc if len(ruc) == 11 else "",
+            "ruc_receptor": ruc_receptor if len(ruc_receptor) == 11 else "",
+            "receptor_nombre": re.sub(r"\s+", " ", str(d.get("receptor_nombre") or "")).strip()[:120],
+            "es_manual": bool(d.get("es_manual")),
+            "sello_cancelado": bool(d.get("sello_cancelado")),
             "serie": re.sub(r"[^A-Za-z0-9]", "", str(d.get("serie") or ""))[:10].upper(),
             "numero": re.sub(r"[^A-Za-z0-9]", "", str(d.get("numero") or ""))[:20].upper(),
-            "fecha": fecha if _RE_FECHA_ISO.match(fecha) else "",
+            "fecha": _fecha_iso(d.get("fecha")),
             "moneda": moneda if moneda in ("PEN", "USD") else "OTRO",
             "monto_total": _numero_o_none(d.get("monto_total")), "igv": _numero_o_none(d.get("igv")),
-            "concepto": re.sub(r"\s+", " ", str(d.get("concepto") or "")).strip()[:200]}
+            "subtotal": _numero_o_none(d.get("subtotal")),
+            "concepto": re.sub(r"\s+", " ", str(d.get("concepto") or "")).strip()[:200],
+            "items": [{"descripcion": re.sub(r"\s+", " ", str(i.get("descripcion") or "")).strip()[:120],
+                       "cantidad": _numero_o_none(i.get("cantidad")),
+                       "precio_unitario": _numero_o_none(i.get("precio_unitario")),
+                       "importe": _numero_o_none(i.get("importe"))}
+                      for i in [x for x in (d.get("items") if isinstance(d.get("items"), list) else [])
+                                if isinstance(x, dict)][:reglas.MAX_ITEMS_POR_COMPROBANTE]]}
 
 
-def _procesar_comprobante(solicitud_id: int, adjunto: dict, contenido: bytes, content_type: str,
-                          categoria: str) -> None:
-    """Hilo aparte (la subida ya respondió al cliente): lee el comprobante si es sustento y guarda su fila en
-    reembolso_comprobantes. Si algo falla, queda registrado en el log y la fila sin OCR."""
-    ocr = leer_comprobante(contenido, content_type) if categoria == "sustento" else None
-    campos = ocr or {}
+def leer_documento_medico(contenido: bytes, content_type: str) -> dict | None:
+    """Lee la hoja del médico, la receta o la orden con Gemini. None si falla o tarda demasiado."""
+    d = _leer_json(_PROMPT_MEDICO, contenido, content_type, 600, "el documento médico")
+    if d is None:
+        return None
+    cargo = str(d.get("cargo_emisor") or "").upper()
+    return {"es_documento_medico": bool(d.get("es_documento_medico")), "legible": bool(d.get("legible", True)),
+            "paciente_nombre": re.sub(r"\s+", " ", str(d.get("paciente_nombre") or "")).strip()[:120],
+            "fecha": _fecha_iso(d.get("fecha")),
+            "diagnostico": re.sub(r"\s+", " ", str(d.get("diagnostico") or "")).strip()[:150],
+            "cie10": re.sub(r"[^A-Za-z0-9.]", "", str(d.get("cie10") or ""))[:10].upper(),
+            "cmp": re.sub(r"\D", "", str(d.get("cmp") or ""))[:10],
+            "tiene_firma_y_sello": bool(d.get("tiene_firma_y_sello")),
+            "cargo_emisor": cargo if cargo in ("MEDICO", "TERAPISTA", "TECNOLOGO", "OTRO") else "NO_SE_VE"}
+
+
+def _procesar_comprobante(solicitud_id: int, adjunto: dict, contenido: bytes, content_type: str) -> None:
+    """Hilo aparte (la subida ya respondió al cliente): lee el archivo según su documento del checklist (comprobante
+    o documento médico) y guarda su fila en reembolso_comprobantes. La fila se guarda aunque la lectura falle (con
+    {"lectura": "fallida"}), y firmar() la reporta al asesor. Los documentos que no se leen quedan sin OCR."""
+    doc = reglas.doc_de(adjunto)
+    lectura = (reglas.DOCUMENTOS.get(doc) or {}).get("lectura")
+    if lectura == "comprobante":
+        resultado = leer_comprobante(contenido, content_type)
+    elif lectura == "medico":
+        resultado = leer_documento_medico(contenido, content_type)
+    else:
+        resultado = None
+    ocr = dict(resultado, doc=doc) if resultado else ({"lectura": "fallida", "doc": doc} if lectura else None)
+    campos = resultado if lectura == "comprobante" and resultado else {}
+    legible = resultado.get("legible") if resultado else None
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -953,19 +1033,59 @@ def _procesar_comprobante(solicitud_id: int, adjunto: dict, contenido: bytes, co
                              fecha_emision = EXCLUDED.fecha_emision, moneda = EXCLUDED.moneda,
                              monto_total = EXCLUDED.monto_total, igv = EXCLUDED.igv,
                              concepto = EXCLUDED.concepto, leido_en = EXCLUDED.leido_en""",
-                        (solicitud_id, adjunto["id"], categoria, adjunto.get("nombre") or "",
+                        (solicitud_id, adjunto["id"], reglas.grupo_documento(doc), adjunto.get("nombre") or "",
                          adjunto.get("ruta") or "", content_type,
-                         json.dumps(ocr, ensure_ascii=False) if ocr else None, campos.get("legible"),
+                         json.dumps(ocr, ensure_ascii=False) if ocr else None, legible,
                          campos.get("tipo"), campos.get("ruc_emisor") or None, campos.get("serie") or None,
                          campos.get("numero") or None, campos.get("fecha") or None, campos.get("moneda"),
                          campos.get("monto_total"), campos.get("igv"), campos.get("concepto") or None,
-                         datetime.now(LIMA_TZ) if ocr else None))
+                         datetime.now(LIMA_TZ) if resultado else None))
         conn.commit()
     except Exception:  # noqa: BLE001
         conn.rollback()
         logger.exception("reembolso: no se pudo guardar el comprobante (solicitud %s)", solicitud_id)
     finally:
         release_connection(conn)
+
+
+def _cargar_lecturas(solicitud_id: int, ids: list) -> dict:
+    """{id_adjunto: lectura} de los adjuntos que ya terminaron de leerse (los que fallaron traen lectura='fallida')."""
+    if not ids:
+        return {}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT adjunto_id, ocr FROM reembolso_comprobantes
+                           WHERE solicitud_id = %s AND adjunto_id = ANY(%s)""", (solicitud_id, list(ids)))
+            filas = cur.fetchall()
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        logger.warning("reembolso: no se pudieron leer las lecturas (solicitud %s)", solicitud_id, exc_info=True)
+        return {}
+    finally:
+        release_connection(conn)
+    salida = {}
+    for adjunto_id, ocr in filas:
+        if isinstance(ocr, str):
+            try:
+                ocr = json.loads(ocr)
+            except ValueError:
+                ocr = None
+        salida[adjunto_id] = ocr if isinstance(ocr, dict) else {"lectura": "fallida"}
+    return salida
+
+
+def _esperar_lecturas(solicitud_id: int, adjuntos: list) -> dict:
+    """Al firmar: espera (hasta ESPERA_LECTURAS_SEG) a que termine la lectura de los adjuntos que se leen con IA."""
+    esperados = [a["id"] for a in adjuntos if isinstance(a, dict) and a.get("id")
+                 and (reglas.DOCUMENTOS.get(reglas.doc_de(a)) or {}).get("lectura")]
+    limite = time.monotonic() + ESPERA_LECTURAS_SEG
+    lecturas = _cargar_lecturas(solicitud_id, esperados)
+    while len(lecturas) < len(esperados) and time.monotonic() < limite:
+        time.sleep(1.0)
+        lecturas = _cargar_lecturas(solicitud_id, esperados)
+    return lecturas
 
 
 def _guardar_reembolso_tablas(cur, solicitud_id: int, datos: dict, ocr: dict, coincide) -> None:
@@ -1219,13 +1339,22 @@ def _validar_reembolso(f: dict) -> tuple[dict | None, str]:
         pago.update({"banco": banco, "banco_otro": banco_otro, "tipo_cuenta": tipo_cuenta, "n_cuenta": cuenta,
                      "cci": cci, "cci_control_ok": cci_ok, "titular_cuenta": titular_cuenta, "doc_tipo": doc_tipo, "doc_numero": doc_num,
                      "correo": correo})
+    # Tipo(s) de reembolso, fechas y reglas de negocio del manual (90 días, vigencia de 7 días de la receta u orden,
+    # orden de terapia, atención mixta...). Si una falla, se bloquea: ver reembolso_reglas.py.
+    declaracion, motivo = reglas.normalizar_declaracion(f.get("reembolso"), datetime.now(LIMA_TZ).date())
+    if not declaracion:
+        return None, motivo
     if not f.get("acepta"):
         return None, "Debes aceptar las declaraciones para continuar."
     nombre = " ".join(x for x in (titular["nombres"], titular["paterno"], titular["materno"]) if x)
     return {"titular": titular, "paciente": paciente, "paciente_es_titular": es_titular,
-            "cuenta_registrada": registrada, "pago": pago, "nombre": nombre,
+            "cuenta_registrada": registrada, "pago": pago, "nombre": nombre, "reembolso": declaracion,
             "tipo_documento": titular["tipo_documento"], "n_documento": titular["n_documento"],
             "correo": pago.get("correo", "")}, ""
+
+
+def _nombre_persona(p: dict) -> str:
+    return " ".join(x for x in (p.get("nombres"), p.get("paterno"), p.get("materno")) if x)
 
 
 def _validar_firma(png: bytes) -> bool:
@@ -1271,13 +1400,21 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
         return {"status": 400, "body": {"ok": False, "motivo": "Dibuja tu firma en el recuadro."}}
     if not sol["ruta_dni_anverso"]:
         return {"status": 400, "body": {"ok": False, "motivo": "Primero sube la foto de tu documento."}}
+    observaciones: list = []
+    resumen_gastos: dict | None = None
     if formato == "REEMBOLSO":
-        categorias = [a.get("categoria") for a in sol["adjuntos"]]
-        if "medico" not in categorias:
-            return {"status": 400, "body": {"ok": False,
-                                            "motivo": "Adjunta la foto de la hoja llenada y sellada por tu médico."}}
-        if "sustento" not in categorias:
-            return {"status": 400, "body": {"ok": False, "motivo": "Adjunta al menos un comprobante (factura o recibo)."}}
+        falta = reglas.faltantes(datos["reembolso"], sol["adjuntos"])
+        if falta:
+            return {"status": 400, "body": {"ok": False, "motivo": "Te falta adjuntar: " + "; ".join(falta) + "."}}
+        # Lo que la IA lee de las fotos no bloquea: queda como observación para el asesor.
+        lecturas = _esperar_lecturas(sol["id"], sol["adjuntos"])
+        observaciones = reglas.evaluar_lecturas(datos["reembolso"], sol["adjuntos"], lecturas,
+                                                _nombre_persona(datos["titular"]), _nombre_persona(datos["paciente"]),
+                                                datetime.now(LIMA_TZ).date())
+        # Resumen de gastos: monto total y detalle de ítems de todos los comprobantes leídos (todos los tipos).
+        resumen_gastos = reglas.resumir_gastos(sol["adjuntos"], lecturas)
+        observaciones = observaciones + resumen_gastos["observaciones"]
+        datos = dict(datos, observaciones=observaciones, resumen_gastos=resumen_gastos)
 
     ahora = datetime.now(LIMA_TZ)
     ocr = sol["ocr"] if isinstance(sol["ocr"], dict) else {}
@@ -1312,6 +1449,13 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
     texto_asesor = (f"✍️ {datos['nombre'] or 'El cliente'} firmó la autorización de siniestralidad "
                     f"(contrato {sol['contrato']})." if formato == "SINIESTRALIDAD" else
                     f"✍️ {datos['nombre'] or 'El cliente'} firmó la {titulo.lower()}.")
+    if formato == "REEMBOLSO":
+        tipos_txt = ", ".join(reglas.TIPOS[t]["titulo"].lower() for t in datos["reembolso"]["tipos"])
+        texto_asesor = f"✍️ {datos['nombre'] or 'El cliente'} firmó la solicitud de reembolso ({tipos_txt})."
+        if resumen_gastos and resumen_gastos["totales"]:
+            texto_asesor += (f" Total según los comprobantes leídos: {reglas.texto_totales(resumen_gastos['totales'])} "
+                             f"({len(resumen_gastos['comprobantes'])} comprobante(s)); el detalle está en la hoja de control "
+                             "del PDF.")
     entrega = {"solicitud_id": sol["id"], "conversacion_id": sol["conversacion_id"], "asesor_id": sol["asesor_id"],
                "ruta_pdf": ruta_pdf, "nombre_pdf": nombre_pdf, "nombre": datos["nombre"], "contrato": sol["contrato"],
                "n_documento": datos["n_documento"], "dependientes": len(datos.get("dependientes") or []),
@@ -1322,6 +1466,9 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
     if datos_guardar["ocr_coincide"] is False:
         entrega["alerta"] = (f"El N° leído en la foto del documento ({datos_guardar['ocr_numero']}) no coincide con el "
                              f"N° escrito ({datos['n_documento']}). Revisa el PDF.")
+    if observaciones:
+        resumen = reglas.resumen_alerta(observaciones)
+        entrega["alerta"] = (entrega["alerta"] + " " + resumen) if entrega["alerta"] else resumen
     conn = get_connection()
     try:
         with conn.cursor() as cur:
@@ -1356,7 +1503,10 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
                         texto = ("✅ Recibimos tu Declaración Jurada de Latencia firmada. "
                                  "Tu asesor continuará con tu atención.")
                     elif formato == "REEMBOLSO":
-                        texto = ("✅ Recibimos tu Solicitud de Reembolso firmada con tus documentos. "
+                        texto = ("✅ Recibimos tu Solicitud de Reembolso firmada con tus documentos. Una vez que "
+                                 f"Sanitas recibe tus documentos completos, el plazo de pago es de "
+                                 f"{reglas.PAGO_DIAS_UTILES} días útiles (no aplica sábados, domingos ni feriados). "
+                                 "Auditoría Médica podría pedirte más información. "
                                  "Tu asesor continuará con tu atención.")
                     elif formato == "RENOVACION":
                         texto = ("✅ Recibimos tu Constancia de Aceptación de Renovación firmada. "
@@ -1797,7 +1947,9 @@ def _pdf_reembolso(datos: dict, firma_png: bytes, fotos: list, adjuntos: list, a
 
     h = []
     _logo(h, 4.2)
-    h.append(Paragraph("SOLICITUD DE REEMBOLSO", est["titulo"]))
+    r = datos.get("reembolso") or {}
+    odonto = "ODONTOLOGICO" in (r.get("tipos") or [])
+    h.append(Paragraph("SOLICITUD DE REEMBOLSO ODONTOLÓGICO" if odonto else "SOLICITUD DE REEMBOLSO", est["titulo"]))
     h.append(Paragraph("<i>Completada por el afiliado en el webchat de Sanitas Perú</i>", est["etiqueta"]))
     h.append(Spacer(1, 6))
     h.append(_barra("DATOS DEL TITULAR", est))
@@ -1811,6 +1963,17 @@ def _pdf_reembolso(datos: dict, firma_png: bytes, fotos: list, adjuntos: list, a
                         [("DNI/CE/Pasaporte", doc_txt(p)), ("Edad", str(p["edad"])),
                          ("Sexo", "Masculino" if p["sexo"] == "M" else "Femenino"),
                          ("Parentesco", PARENTESCOS.get(p["parentesco"], p["parentesco"]))]], est, ancho)
+    h.append(Spacer(1, 6))
+    h.append(_barra("TIPO DE REEMBOLSO", est))
+    filas_tipo = [[("Tipo(s) de reembolso", ", ".join(reglas.TIPOS[x]["titulo"] for x in r.get("tipos", []))),
+                   ("Fecha de la atención", _fecha_iso_txt(r.get("fecha_atencion")))]]
+    if r.get("doble_seguro"):
+        filas_tipo.append([("Doble seguro", reglas.VARIANTES_DOBLE.get(r["doble_seguro"].get("variante"), ""))])
+    if r.get("odontologico"):
+        filas_tipo.append([("Tratamientos odontológicos", ", ".join(
+            reglas.TRATAMIENTOS_ODONTO[x]["titulo"] for x in r["odontologico"].get("tratamientos", [])
+            if x in reglas.TRATAMIENTOS_ODONTO))])
+    h += _tabla_campos(filas_tipo, est, ancho)
     h.append(Spacer(1, 6))
     h.append(Paragraph(
         "De conformidad con lo establecido con la Ley Nro. 29733 – Ley de Protección de Datos Personales y su "
@@ -1870,21 +2033,139 @@ def _pdf_reembolso(datos: dict, firma_png: bytes, fotos: list, adjuntos: list, a
         "Firma del titular de la Póliza de Salud",
         f"{_esc(datos['nombre'])}<br/>{_esc(doc_txt(t))}"], est)]))
     h.append(Spacer(1, 10))
-    n_med = sum(1 for a, _ in adjuntos if a.get("categoria") == "medico")
-    n_sus = sum(1 for a, _ in adjuntos if a.get("categoria") == "sustento")
     h.append(Paragraph(_pie_firma(ahora, solicitud_id,
-                                  f"Se adjuntan: hoja del médico tratante ({n_med} archivo(s)), comprobantes y "
-                                  f"sustentos ({n_sus} archivo(s)) y el documento de identidad del titular."),
+                                  f"Se adjuntan {len(adjuntos)} archivo(s) del checklist de reembolso (hoja del "
+                                  f"{'odontólogo' if odonto else 'médico'} tratante y documentos de cada tipo de "
+                                  "reembolso) y el documento de identidad del titular."),
                        est["pie"]))
     principal = _construir(h, "Solicitud de reembolso")
 
+    # Adjuntos en el orden del checklist (los que no figuren en el catálogo, al final)
+    orden = list(reglas.DOCUMENTOS)
+    ordenados = sorted(adjuntos, key=lambda x: orden.index(reglas.doc_de(x[0])) if reglas.doc_de(x[0]) in orden
+                       else len(orden))
     partes = [principal]
-    for categoria in ("medico", "sustento"):
-        for a, contenido in adjuntos:
-            if a.get("categoria") == categoria:
-                partes.append(_pdf_adjunto(a, contenido, est))
+    for a, contenido in ordenados:
+        partes.append(_pdf_adjunto(a, contenido, est))
     partes.append(_construir(_paginas_documento(fotos, est)[1:], "Documento de identidad"))
+    partes.append(_pdf_control_reembolso(datos, adjuntos, est, ahora, solicitud_id))
     return _unir_pdfs(partes)
+
+
+def _fecha_iso_txt(iso) -> str:
+    try:
+        return datetime.strptime(str(iso or "")[:10], "%Y-%m-%d").strftime("%d/%m/%Y")
+    except ValueError:
+        return ""
+
+
+def _num_txt(valor) -> str:
+    return "" if valor is None else f"{float(valor):,.2f}"
+
+
+def _cant_txt(valor) -> str:
+    return "" if valor is None else f"{float(valor):g}"
+
+
+def _bloque_resumen_gastos(resumen, est) -> list:
+    """Sección «Resumen de gastos» de la hoja de control: por cada comprobante leído, su detalle de ítems y su total, y
+    al final el total sustentado (por moneda y por documento). Es lo que lee la IA: el asesor lo contrasta con el PDF."""
+    from reportlab.lib import colors
+    from reportlab.lib.units import cm
+    from reportlab.platypus import KeepTogether, Paragraph, Spacer, Table, TableStyle
+    nombres_tipo = {"FACTURA": "Factura", "BOLETA": "Boleta", "RECIBO": "Recibo por honorarios"}
+    h = [Spacer(1, 6), _barra("RESUMEN DE GASTOS (según los comprobantes leídos automáticamente)", est)]
+    resumen = resumen if isinstance(resumen, dict) else {}
+    comprobantes = resumen.get("comprobantes") or []
+    if not comprobantes:
+        h.append(Paragraph("No se pudo leer ningún comprobante: revisar los montos a mano en los archivos adjuntos.",
+                           est["celda"]))
+        return h
+    derecha = est["celda"].clone("derecha", alignment=2)
+    for c in comprobantes:
+        mon = c.get("moneda") or "OTRO"
+        numero = "-".join(x for x in (c.get("serie"), c.get("numero")) if x)
+        cabecera = (f"<b>{_esc(c.get('documento') or '')}</b> — {_esc(nombres_tipo.get(c.get('tipo'), 'Comprobante'))}"
+                    f"{' ' + _esc(numero) if numero else ''}"
+                    f"{' · ' + _esc(_fecha_iso_txt(c.get('fecha'))) if c.get('fecha') else ''}"
+                    f"{' · RUC emisor ' + _esc(c.get('ruc_emisor')) if c.get('ruc_emisor') else ''}"
+                    f" <font color='#6B7A82'>({_esc(c.get('archivo') or '')})</font>")
+        filas = [[Paragraph("<b>Detalle</b>", est["celda"]), Paragraph("<b>Cant.</b>", derecha),
+                  Paragraph("<b>P. unit.</b>", derecha), Paragraph("<b>Importe</b>", derecha)]]
+        for it in c.get("items") or []:
+            filas.append([Paragraph(_esc(it.get("descripcion") or ""), est["chico"]),
+                          Paragraph(_cant_txt(it.get("cantidad")), derecha),
+                          Paragraph(_num_txt(it.get("precio_unitario")), derecha),
+                          Paragraph(_num_txt(it.get("importe")), derecha)])
+        if not c.get("items"):
+            filas.append([Paragraph("<i>No se pudo leer el detalle de ítems.</i>", est["chico"]), "", "", ""])
+        for etiqueta, valor in (("Subtotal", c.get("subtotal")), ("IGV", c.get("igv")), ("TOTAL", c.get("total"))):
+            if valor is not None or etiqueta == "TOTAL":
+                texto = reglas.texto_monto(valor, mon)
+                filas.append(["", "", Paragraph(f"<b>{etiqueta}</b>", derecha),
+                              Paragraph(f"<b>{_esc(texto)}</b>" if etiqueta == "TOTAL" else _esc(texto), derecha)])
+        t = Table(filas, colWidths=[9.0 * cm, 1.6 * cm, 2.8 * cm, 3.2 * cm], repeatRows=1)
+        t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#B8C7D3")),
+                               ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#EEF3F6")),
+                               ("VALIGN", (0, 0), (-1, -1), "MIDDLE")]))
+        bloque = [Spacer(1, 5), Paragraph(cabecera, est["celda"]), Spacer(1, 2), t]
+        h.append(KeepTogether(bloque) if len(filas) <= 14 else bloque[0])
+        if len(filas) > 14:
+            h += bloque[1:]
+    h += [Spacer(1, 8), Paragraph("<b>TOTAL DE GASTOS SUSTENTADOS: "
+                                  f"{_esc(reglas.texto_totales(resumen.get('totales')) or '—')}</b>", est["celda"])]
+    for etiqueta, por_moneda in (resumen.get("por_documento") or {}).items():
+        h.append(Paragraph(_esc(f"• {etiqueta}: {reglas.texto_totales(por_moneda)}"), est["chico"]))
+    if resumen.get("sin_leer"):
+        h.append(Paragraph(_esc("Atención: el total está incompleto; no se pudieron leer: "
+                                + ", ".join(resumen["sin_leer"]) + "."), est["chico"]))
+    return h
+
+
+def _pdf_control_reembolso(datos: dict, adjuntos: list, est, ahora: datetime, solicitud_id) -> bytes:
+    """Última hoja del PDF, de uso interno de Sanitas: checklist según los tipos elegidos, fechas declaradas,
+    observaciones de la lectura automática (IA) y reglas del manual. Sirve al asesor y a Auditoría Médica."""
+    from reportlab.platypus import Paragraph, Spacer
+    r = datos.get("reembolso") or {}
+    h = [Paragraph("HOJA DE CONTROL DEL REEMBOLSO", est["titulo"]),
+         Paragraph("<i>Uso interno de Sanitas. Generada automáticamente al firmar; no la completa el afiliado.</i>",
+                   est["etiqueta"]), Spacer(1, 6), _barra("TIPO DE REEMBOLSO Y FECHAS DECLARADAS", est)]
+    lineas = [f"Tipo(s): {', '.join(reglas.TIPOS[x]['titulo'] for x in r.get('tipos', []))}",
+              f"Fecha de la atención: {_fecha_iso_txt(r.get('fecha_atencion'))}"]
+    if r.get("hospitalizacion"):
+        lineas.append("Hospitalización: " + ("con intervención quirúrgica" if r["hospitalizacion"].get("cirugia")
+                                              else "sin intervención quirúrgica"))
+    if r.get("doble_seguro"):
+        lineas.append("Doble seguro: " + reglas.VARIANTES_DOBLE.get(r["doble_seguro"].get("variante"), ""))
+    if r.get("odontologico"):
+        lineas.append("Tratamientos odontológicos: " + ", ".join(
+            reglas.TRATAMIENTOS_ODONTO[x]["titulo"] for x in r["odontologico"].get("tratamientos", [])
+            if x in reglas.TRATAMIENTOS_ODONTO))
+    for tipo, cfg in reglas.ORDENES.items():
+        if cfg["bloque"] in r:
+            b = r[cfg["bloque"]]
+            lineas.append(f"{reglas.TIPOS[tipo]['titulo']}: emisión de {cfg['la_orden']} {_fecha_iso_txt(b.get('fecha_emision'))}"
+                          f"; {cfg['accion']} el {_fecha_iso_txt(b.get('fecha_realizacion'))}")
+    h += [Paragraph(_esc(x), est["celda"]) for x in lineas]
+    h += [Spacer(1, 6), _barra("CHECKLIST DE DOCUMENTOS", est)]
+    for d in reglas.documentos_requeridos(r):
+        n = sum(1 for a in adjuntos if reglas.doc_de(a[0] if isinstance(a, tuple) else a) == d["clave"])
+        marca = "Presentado" if n else ("FALTA" if d["obligatorio"] else "No presentado (opcional)")
+        h.append(Paragraph(_esc(f"• {d['etiqueta']} — {'obligatorio' if d['obligatorio'] else 'opcional'} — {marca}"
+                                + (f" ({n} archivo(s))" if n else "")), est["celda"]))
+    if "resumen_gastos" in datos:
+        h += _bloque_resumen_gastos(datos.get("resumen_gastos"), est)
+    obs = datos.get("observaciones") or []
+    h += [Spacer(1, 6), _barra("OBSERVACIONES DE LA LECTURA AUTOMÁTICA (a revisar por el asesor)", est)]
+    if obs:
+        h += [Paragraph(_esc("• " + o), est["celda"]) for o in obs]
+    else:
+        h.append(Paragraph("Sin observaciones: los documentos leídos cumplen las reglas verificables por lectura.",
+                           est["celda"]))
+    h += [Spacer(1, 6), _barra("REGLAS DEL MANUAL DE REEMBOLSO", est)]
+    h += [Paragraph(_esc("• " + n), est["chico"]) for n in reglas.NOTAS]
+    h += [Spacer(1, 8), Paragraph(_pie_firma(ahora, solicitud_id), est["pie"])]
+    return _construir(h, "Hoja de control del reembolso")
 
 
 def _pdf_adjunto(adjunto: dict, contenido: bytes, est) -> bytes:
@@ -1892,7 +2173,7 @@ def _pdf_adjunto(adjunto: dict, contenido: bytes, est) -> bytes:
     from reportlab.lib.units import cm
     from reportlab.lib.utils import ImageReader
     from reportlab.platypus import Image as RLImage, Paragraph, Spacer
-    titulo = (CATEGORIAS_ADJUNTO.get(adjunto.get("categoria"), ("Adjunto", 0))[0] + " — " +
+    titulo = (CATEGORIAS_ADJUNTO.get(reglas.doc_de(adjunto), ("Adjunto", 0))[0] + " — " +
               (adjunto.get("nombre") or "archivo"))
     if adjunto.get("tipo") == "application/pdf" or contenido[:5] == b"%PDF-":
         return contenido

@@ -166,6 +166,17 @@ input.corto { max-width: 130px; }
 .adjuntos-lista li button { width: 30px; min-height: 30px; height: 30px; padding: 0; background: transparent; color: var(--danger); font-size: 18px; }
 .zona-adjunto { border: 2px dashed var(--border); border-radius: 10px; padding: 14px; margin-top: 8px; background: #FAFCFD; }
 .zona-adjunto .estado { font-size: 13px; color: var(--gray); margin-top: 8px; min-height: 18px; }
+.re-tipo { text-transform: none; letter-spacing: 0; color: var(--navy); font-weight: 500; font-size: 14px; margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--border); border-radius: 8px; background: white; }
+.re-tipo:has(input:checked) { border-color: var(--teal); background: #F2FBFC; }
+.re-tipo .nota { margin-top: 2px; font-weight: 400; }
+.re-bloque { border-top: 1px solid var(--border); margin-top: 14px; padding-top: 2px; }
+.etiqueta-doc { display: inline-block; font-size: 11px; font-weight: 700; border-radius: 10px; padding: 1px 8px; margin-left: 6px; text-transform: none; letter-spacing: 0; vertical-align: middle; }
+.etiqueta-doc.oblig { background: #FDECEA; color: var(--danger); }
+.etiqueta-doc.opc { background: #EEF2F6; color: var(--gray); }
+details.reglas { margin-top: 18px; font-size: 13px; color: var(--gray); }
+details.reglas summary { cursor: pointer; font-weight: 600; color: var(--teal-dark); }
+details.reglas ul { padding-left: 18px; margin: 8px 0 0; line-height: 1.45; }
+details.reglas li { margin-bottom: 6px; }
 </style>
 </head>
 <body>
@@ -393,27 +404,26 @@ input.corto { max-width: 130px; }
     </div>
   </div>
 
-  <!-- ═══════════ REEMBOLSO: ADJUNTOS ═══════════ -->
+  <!-- ═══════════ REEMBOLSO: TIPO DE REEMBOLSO ═══════════ -->
+  <div class="pantalla" id="pasoTipos">
+    <div class="card">
+      <h2><span class="num"></span>Tipo de reembolso</h2>
+      <div class="subtitulo">Elige qué quieres que te reembolsemos. Puedes marcar más de uno, excepto el reembolso odontológico, que se presenta aparte. Según tu elección, te pediremos los documentos que corresponden.</div>
+      <div id="reTiposLista"></div>
+      <label for="reFechaAtencion">Fecha de la atención <span id="reAyudaFecha" style="text-transform:none;letter-spacing:0;font-weight:400"></span></label>
+      <input type="date" id="reFechaAtencion">
+      <div class="nota">El plazo máximo para presentar un reembolso es de 90 días calendario desde la fecha de la atención.</div>
+      <div id="reBloquesTipo"></div>
+      <details class="reglas"><summary>Reglas del reembolso a tener en cuenta</summary><ul id="reNotas"></ul></details>
+    </div>
+  </div>
+
+  <!-- ═══════════ REEMBOLSO: ADJUNTOS (según los tipos elegidos) ═══════════ -->
   <div class="pantalla" id="pasoAdjuntos">
     <div class="card">
       <h2><span class="num"></span>Adjunta tus documentos</h2>
-      <div class="subtitulo">Puedes subir fotos o archivos PDF.</div>
-
-      <div class="subtitulo-seccion">Hoja del médico tratante (obligatoria)</div>
-      <div class="nota">La página 2 del formato, llenada, firmada y sellada por tu médico.</div>
-      <div class="zona-adjunto">
-        <button type="button" class="btn-chico" data-adjuntar="medico">📷 Agregar foto o PDF</button>
-        <ul class="adjuntos-lista" id="listaMedico"></ul>
-        <div class="estado" id="estadoMedico"></div>
-      </div>
-
-      <div class="subtitulo-seccion">Comprobantes y sustentos (al menos uno)</div>
-      <div class="nota">Facturas o recibos a nombre de Sanitas Perú S.A. (RUC 20523470761), receta, orden y resultados de exámenes, etc.</div>
-      <div class="zona-adjunto">
-        <button type="button" class="btn-chico" data-adjuntar="sustento">📎 Agregar foto o PDF</button>
-        <ul class="adjuntos-lista" id="listaSustento"></ul>
-        <div class="estado" id="estadoSustento"></div>
-      </div>
+      <div class="subtitulo">Puedes subir fotos o archivos PDF. Deben verse nítidos, sin enmendaduras ni borrones.</div>
+      <div id="adjuntosDinamicos"></div>
       <input type="file" id="fileAdjunto" accept="image/*,application/pdf" style="display:none">
     </div>
   </div>
@@ -478,15 +488,15 @@ input.corto { max-width: 130px; }
   var formato = 'SINIESTRALIDAD';
   var PASOS = { SINIESTRALIDAD: ['pasoDoc', 'pasoDatos', 'pasoFirma'], LATENCIA: ['pasoDoc', 'pasoDatos', 'pasoFirma'],
                 RENOVACION: ['pasoDoc', 'pasoDatos', 'pasoFirma'], DESAFILIACION: ['pasoDoc', 'pasoDatos', 'pasoFirma'],
-                REEMBOLSO: ['pasoDoc', 'pasoDatos', 'pasoPago', 'pasoAdjuntos', 'pasoFirma'] };
-  var TODAS = ['pasoDoc', 'pasoDatos', 'pasoPago', 'pasoAdjuntos', 'pasoFirma'];
+                REEMBOLSO: ['pasoDoc', 'pasoDatos', 'pasoPago', 'pasoTipos', 'pasoAdjuntos', 'pasoFirma'] };
+  var TODAS = ['pasoDoc', 'pasoDatos', 'pasoPago', 'pasoTipos', 'pasoAdjuntos', 'pasoFirma'];
   var pasos = PASOS.SINIESTRALIDAD;
   var paso = 1;
   var subido = { anverso: false, reverso: false };
   var subiendo = { anverso: false, reverso: false };
   var maxDep = 5;
   var adjuntos = [];
-  var maxAdjuntos = { medico: 4, sustento: 20 };
+  var maxAdjuntos = {};
   var subiendoAdjunto = false;
   var CODIGO_ENTIDAD = { BCP: '002', INTERBANK: '003', SCOTIABANK: '009', BBVA: '011' };
   var DIGITOS = { BBVA: { AHORROS: 18, CORRIENTE: 18 }, BCP: { AHORROS: 14, CORRIENTE: 13 },
@@ -534,6 +544,7 @@ input.corto { max-width: 130px; }
     $('textoProgreso').textContent = 'Paso ' + n + ' de ' + pasos.length + (info && info.vence ? ' · El enlace vence el ' + info.vence : '');
     $('btnAtras').style.visibility = n === 1 ? 'hidden' : 'visible';
     $('btnSiguiente').textContent = actual === 'pasoFirma' ? '✍️ Firmar y enviar' : 'Continuar';
+    if (actual === 'pasoAdjuntos') construirAdjuntos();
     if (actual === 'pasoFirma') { armarTexto(); setTimeout(ajustarCanvas, 30); }
     actualizarBoton();
     window.scrollTo(0, 0);
@@ -552,6 +563,7 @@ input.corto { max-width: 130px; }
     var actual = pasos[paso - 1], error = '';
     if (actual === 'pasoDatos') error = validarDatos();
     else if (actual === 'pasoPago') error = validarPago();
+    else if (actual === 'pasoTipos') error = validarTipos();
     else if (actual === 'pasoAdjuntos') error = validarAdjuntos();
     else if (actual === 'pasoFirma') { enviar(); return; }
     if (error) { mensaje(error); return; }
@@ -594,7 +606,9 @@ input.corto { max-width: 130px; }
     maxDep = info.max_dependientes || 5;
     maxUsuarios = info.max_usuarios || 5;
     if (info.max_adjuntos) maxAdjuntos = info.max_adjuntos;
+    CAT = info.reembolso || null;
     prepararFormato();
+    if (formato === 'REEMBOLSO' && CAT) { construirTipos(); restaurarBorrador(); }
     if (formato === 'DESAFILIACION') $('btnAgregarUsuario').onclick();
     $('inNombre').value = info.nombre || '';
     $('inTipo').value = info.tipo_documento === 'CE' ? 'CE' : (formato === 'LATENCIA' ? 'DNI' : (info.tipo_documento || 'DNI'));
@@ -607,7 +621,6 @@ input.corto { max-width: 130px; }
     if (info.dni_reverso) marcarSubido('reverso', null, 'Ya subiste esta foto.');
     if (info.ocr) aplicarOcr(info.ocr, false);
     adjuntos = info.adjuntos || [];
-    pintarAdjuntos();
     $('pantallaCargando').style.display = 'none';
     $('barraBotones').style.display = 'flex';
     irA(1);
@@ -869,7 +882,8 @@ input.corto { max-width: 130px; }
                 tipo_cuenta: radio('reTipoCuenta'), n_cuenta: $('reCuenta').value.replace(/\D/g, ''),
                 cci: $('reCci').value.replace(/\D/g, ''), titular_cuenta: valor('reTitularCuenta'),
                 doc_tipo: $('reDocCuentaTipo').value, doc_numero: $('reDocCuentaNumero').value.trim(),
-                correo: $('reCorreo').value.trim() }
+                correo: $('reCorreo').value.trim() },
+        reembolso: leerDeclaracion()
       };
     }
     var deps = [];
@@ -1005,20 +1019,240 @@ input.corto { max-width: 130px; }
     return '';
   }
 
+  // ---------- Paso: tipo de reembolso (reembolso) ----------
+  var CAT = null;                       // tipos, documentos y reglas (los entrega el servidor)
+  var claveBorrador = 'rb_' + token;
+  function hoyISO() {
+    var n = new Date();
+    return n.getFullYear() + '-' + ('0' + (n.getMonth() + 1)).slice(-2) + '-' + ('0' + n.getDate()).slice(-2);
+  }
+  function diasEntre(a, b) { return Math.round((new Date(b + 'T00:00:00') - new Date(a + 'T00:00:00')) / 86400000); }
+  function siNo(nombre) {
+    return '<label class="opcion"><input type="radio" name="' + nombre + '" value="si"> Sí</label>' +
+           '<label class="opcion"><input type="radio" name="' + nombre + '" value="no"> No</label>';
+  }
+  function triestado(nombre) { var v = radio(nombre); return v === 'si' ? true : (v === 'no' ? false : null); }
+  function tituloTipo(t) { var x = CAT.tipos.filter(function (y) { return y.clave === t; })[0]; return x ? x.titulo : t; }
+  function mayuscula(t) { return t.charAt(0).toUpperCase() + t.slice(1); }
+
+  function construirTipos() {
+    $('reTiposLista').innerHTML = CAT.tipos.map(function (t) {
+      return '<label class="check-linea re-tipo"><input type="checkbox" name="reTipo" value="' + esc(t.clave) + '">' +
+        '<span><b>' + esc(t.titulo) + '</b><br><span class="nota">' + esc(t.ayuda) + '</span></span></label>';
+    }).join('');
+    var h = '';
+    Object.keys(CAT.ordenes).forEach(function (t) {
+      var o = CAT.ordenes[t], b = o.bloque;
+      h += '<div class="re-bloque" id="reBloque_' + t + '" style="display:none"><div class="subtitulo-seccion">' + esc(tituloTipo(t)) + '</div>' +
+        '<div class="fila2i"><div><label for="reEm_' + b + '">Emisión de ' + esc(o.la_orden) + '</label><input type="date" id="reEm_' + b + '"></div>' +
+        '<div><label for="reRe_' + b + '">Fecha en que ' + esc(o.accion) + '</label><input type="date" id="reRe_' + b + '"></div></div>' +
+        '<div class="nota">' + esc(mayuscula(o.la_orden)) + ' tiene ' + CAT.vigencia_orden_dias + ' días de vigencia desde su emisión para su realización.</div>';
+      if (t === 'REHABILITACION') {
+        h += '<label>¿La orden de terapia la emitió un médico?</label><div class="opciones">' + siNo('reOrden') + '</div>' +
+             '<div class="nota">No son válidas las órdenes emitidas por terapistas o tecnólogos médicos.</div>';
+      }
+      h += '</div>';
+    });
+    h += '<div class="re-bloque" id="reBloque_HOSPITALIZACION" style="display:none"><div class="subtitulo-seccion">' + esc(tituloTipo('HOSPITALIZACION')) + '</div>' +
+         '<label>¿Hubo intervención quirúrgica?</label><div class="opciones">' + siNo('reCirugia') + '</div>' +
+         '<div class="nota">Si hubo cirugía, también te pediremos el reporte operatorio y los recibos por honorarios.</div></div>';
+    h += '<div class="re-bloque" id="reBloque_DOBLE_SEGURO" style="display:none"><div class="subtitulo-seccion">' + esc(tituloTipo('DOBLE_SEGURO')) + '</div>' +
+         '<label>¿Cuál es tu caso?</label><div class="opciones" style="flex-direction:column">' +
+         Object.keys(CAT.variantes).map(function (v) {
+           return '<label class="opcion"><input type="radio" name="reDobleVar" value="' + esc(v) + '"> ' + esc(CAT.variantes[v]) + '</label>';
+         }).join('') + '</div>' +
+         '<div id="reMixtaCaja" style="display:none"><label>¿La atención fue mixta? (parte por crédito de la aseguradora y parte pagada de forma particular)</label>' +
+         '<div class="opciones">' + siNo('reMixta') + '</div><div class="nota">No se cubren reembolsos por atenciones mixtas.</div></div></div>';
+    h += '<div class="re-bloque" id="reBloque_ODONTOLOGICO" style="display:none"><div class="subtitulo-seccion">' + esc(tituloTipo('ODONTOLOGICO')) + '</div>' +
+         '<label>¿Qué tratamientos te hicieron? Marca todos los que correspondan.</label>' +
+         Object.keys(CAT.tratamientos_odonto).map(function (k) {
+           var t = CAT.tratamientos_odonto[k];
+           return '<label class="check-linea"><input type="checkbox" name="reTrat" value="' + esc(k) + '"><span><b>' + esc(t.titulo) +
+                  '</b><br><span class="nota">' + esc(t.ayuda) + '</span></span></label>';
+         }).join('') +
+         '<div class="nota">Tu odontólogo debe llenar la hoja 2 del formato odontológico. Todas las facturas deben tener el sello de «CANCELADO».</div></div>';
+    $('reBloquesTipo').innerHTML = h;
+    $('reNotas').innerHTML = CAT.notas.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('');
+    var hoy = hoyISO();
+    Array.prototype.forEach.call($('pasoTipos').querySelectorAll('input[type="date"]'), function (i) { i.max = hoy; });
+    $('pasoTipos').addEventListener('change', function (e) { exclusividadOdonto(e.target); actualizarTipos(); guardarBorrador(); });
+  }
+
+  // El reembolso odontológico tiene otro formato: se presenta solo, sin combinarse con los demás tipos.
+  function exclusividadOdonto(el) {
+    if (!el || el.name !== 'reTipo' || !el.checked) return;
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="reTipo"]'), function (c) {
+      if (c !== el && (el.value === 'ODONTOLOGICO' || c.value === 'ODONTOLOGICO')) c.checked = false;
+    });
+  }
+
+  function tiposElegidos() {
+    return Array.prototype.map.call(document.querySelectorAll('input[name="reTipo"]:checked'), function (c) { return c.value; });
+  }
+  function actualizarTipos() {
+    var tipos = tiposElegidos();
+    ['MEDICAMENTOS', 'EXAMENES', 'REHABILITACION', 'HOSPITALIZACION', 'DOBLE_SEGURO', 'ODONTOLOGICO'].forEach(function (t) {
+      var caja = $('reBloque_' + t);
+      if (caja) caja.style.display = tipos.indexOf(t) >= 0 ? 'block' : 'none';
+    });
+    var caja2 = $('reMixtaCaja');
+    if (caja2) caja2.style.display = CAT.variantes_con_mixta.indexOf(radio('reDobleVar')) >= 0 ? 'block' : 'none';
+    var f = $('reFechaAtencion').value;
+    $('reAyudaFecha').textContent = tipos.indexOf('HOSPITALIZACION') >= 0 ? '(en hospitalización, la fecha de alta)' : '';
+    if (f && diasEntre(f, hoyISO()) > CAT.plazo_dias) $('reAyudaFecha').textContent = '';
+  }
+
+  // Lo que el cliente declara: tipos, fechas y preguntas de las reglas de negocio (el servidor lo vuelve a validar)
+  function leerDeclaracion() {
+    if (!CAT) return {};
+    var tipos = tiposElegidos();
+    var d = { tipos: tipos, fecha_atencion: $('reFechaAtencion').value };
+    Object.keys(CAT.ordenes).forEach(function (t) {
+      if (tipos.indexOf(t) < 0) return;
+      var b = CAT.ordenes[t].bloque;
+      d[b] = { fecha_emision: $('reEm_' + b).value, fecha_realizacion: $('reRe_' + b).value };
+      if (t === 'REHABILITACION') d[b].orden_medico = triestado('reOrden');
+    });
+    if (tipos.indexOf('HOSPITALIZACION') >= 0) d.hospitalizacion = { cirugia: triestado('reCirugia') };
+    if (tipos.indexOf('DOBLE_SEGURO') >= 0) d.doble_seguro = { variante: radio('reDobleVar'), mixta: triestado('reMixta') };
+    if (tipos.indexOf('ODONTOLOGICO') >= 0) {
+      d.odontologico = { tratamientos: Array.prototype.map.call(document.querySelectorAll('input[name="reTrat"]:checked'), function (c) { return c.value; }) };
+    }
+    return d;
+  }
+
+  function validarTipos() {   // mismas reglas de bloqueo que el servidor (reembolso_reglas.py)
+    var d = leerDeclaracion(), hoy = hoyISO();
+    if (!d.tipos.length) return 'Elige al menos un tipo de reembolso.';
+    if (!d.fecha_atencion) return 'Indica la fecha de la atención.';
+    if (d.fecha_atencion > hoy) return 'La fecha de la atención no puede ser futura.';
+    var dias = diasEntre(d.fecha_atencion, hoy);
+    if (dias > CAT.plazo_dias) return 'Pasaron ' + dias + ' días desde la atención y el plazo máximo para presentar un reembolso es de ' + CAT.plazo_dias + ' días calendario. Escríbele a tu asesor por el webchat.';
+    var falla = '';
+    Object.keys(CAT.ordenes).forEach(function (t) {
+      if (falla || d.tipos.indexOf(t) < 0) return;
+      var o = CAT.ordenes[t], b = d[o.bloque], tt = '«' + tituloTipo(t).toLowerCase() + '», ';
+      if (!b.fecha_emision) { falla = 'En ' + tt + 'indica la fecha de emisión de ' + o.la_orden + '.'; return; }
+      if (!b.fecha_realizacion) { falla = 'En ' + tt + 'indica la fecha en que ' + o.accion + '.'; return; }
+      if (b.fecha_emision > hoy || b.fecha_realizacion > hoy) { falla = 'En ' + tt + 'las fechas no pueden ser futuras.'; return; }
+      if (b.fecha_realizacion < b.fecha_emision) { falla = 'En ' + tt + 'la fecha en que ' + o.accion + ' no puede ser anterior a la emisión de ' + o.la_orden + '.'; return; }
+      var dd = diasEntre(b.fecha_emision, b.fecha_realizacion);
+      if (dd > CAT.vigencia_orden_dias) { falla = 'En ' + tt + o.la_orden + ' tiene ' + CAT.vigencia_orden_dias + ' días de vigencia desde su emisión para su realización, y pasaron ' + dd + ' días.'; return; }
+      if (t === 'REHABILITACION') {
+        if (b.orden_medico === false) { falla = 'Las órdenes de terapia emitidas por terapistas o tecnólogos médicos no son válidas para el reembolso.'; return; }
+        if (b.orden_medico !== true) { falla = 'Indica si la orden de terapia la emitió un médico.'; return; }
+      }
+    });
+    if (falla) return falla;
+    if (d.hospitalizacion && typeof d.hospitalizacion.cirugia !== 'boolean') return 'En «hospitalización», indica si hubo intervención quirúrgica.';
+    if (d.doble_seguro) {
+      if (!d.doble_seguro.variante) return 'En «doble seguro», elige cuál es tu caso.';
+      if (CAT.variantes_con_mixta.indexOf(d.doble_seguro.variante) >= 0) {
+        if (typeof d.doble_seguro.mixta !== 'boolean') return 'En «doble seguro», indica si la atención fue mixta (parte por crédito y parte particular).';
+        if (d.doble_seguro.mixta) return 'No se cubren reembolsos por atenciones mixtas (crédito y particular).';
+      }
+    }
+    if (d.odontologico) {
+      var trat = d.odontologico.tratamientos;
+      if (d.tipos.length > 1) return 'El reembolso odontológico se presenta aparte, con su propio formato. Envía una solicitud para el odontológico y otra para los demás tipos.';
+      if (!trat.length) return 'En «reembolso odontológico», marca al menos un tratamiento.';
+      if (trat.indexOf('SELLANTES') >= 0 && trat.indexOf('PROFILAXIS') >= 0) return 'Los sellantes incluyen la profilaxis y/o el flúor, por lo que no se puede presentar un reembolso por profilaxis separado a ese tratamiento.';
+    }
+    return '';
+  }
+
+  // El borrador (solo en este navegador) conserva los tipos si se recarga la página; los archivos ya están en el servidor.
+  function guardarBorrador() {
+    try { localStorage.setItem(claveBorrador, JSON.stringify(leerDeclaracion())); } catch (e) { /* sin almacenamiento */ }
+  }
+  function marcarRadio(nombre, valor) {
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="' + nombre + '"]'), function (r) {
+      if (r.value === valor && !r.checked) { r.checked = true; r.dispatchEvent(new Event('change', { bubbles: true })); }
+    });
+  }
+  function restaurarBorrador() {
+    var d = null;
+    try { d = JSON.parse(localStorage.getItem(claveBorrador) || 'null'); } catch (e) { d = null; }
+    if (!d || !Array.isArray(d.tipos)) return;
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="reTipo"]'), function (c) { c.checked = d.tipos.indexOf(c.value) >= 0; });
+    if (d.fecha_atencion) $('reFechaAtencion').value = d.fecha_atencion;
+    Object.keys(CAT.ordenes).forEach(function (t) {
+      var b = CAT.ordenes[t].bloque, x = d[b];
+      if (!x) return;
+      $('reEm_' + b).value = x.fecha_emision || '';
+      $('reRe_' + b).value = x.fecha_realizacion || '';
+      if (t === 'REHABILITACION' && typeof x.orden_medico === 'boolean') marcarRadio('reOrden', x.orden_medico ? 'si' : 'no');
+    });
+    if (d.hospitalizacion && typeof d.hospitalizacion.cirugia === 'boolean') marcarRadio('reCirugia', d.hospitalizacion.cirugia ? 'si' : 'no');
+    if (d.doble_seguro) {
+      if (d.doble_seguro.variante) marcarRadio('reDobleVar', d.doble_seguro.variante);
+      if (typeof d.doble_seguro.mixta === 'boolean') marcarRadio('reMixta', d.doble_seguro.mixta ? 'si' : 'no');
+    }
+    if (d.odontologico && Array.isArray(d.odontologico.tratamientos)) {
+      Array.prototype.forEach.call(document.querySelectorAll('input[name="reTrat"]'), function (c) { c.checked = d.odontologico.tratamientos.indexOf(c.value) >= 0; });
+    }
+    actualizarTipos();
+  }
+
   // ---------- Paso: adjuntos (reembolso) ----------
+  // Documentos que corresponden a los tipos elegidos (misma regla que reembolso_reglas.documentos_requeridos).
+  function requeridos(d) {
+    var cirugia = !!(d.hospitalizacion && d.hospitalizacion.cirugia);
+    var vis = d.tipos.indexOf('ODONTOLOGICO') >= 0 ? {} : { medico: { obligatorio: true } };   // en el odontológico la hoja del odontólogo reemplaza a la del médico
+    d.tipos.forEach(function (t) {
+      var lista = t === 'DOBLE_SEGURO' ? (CAT.requisitos_doble[(d.doble_seguro || {}).variante] || []) : (CAT.requisitos[t] || []).slice();
+      if (t === 'ODONTOLOGICO') {
+        ((d.odontologico || {}).tratamientos || []).forEach(function (k) { lista = lista.concat((CAT.tratamientos_odonto[k] || {}).docs || []); });
+      }
+      lista.forEach(function (par) {
+        var doc = par[0], cond = par[1], oblig;
+        if (cond === 'solo_cirugia') { if (!cirugia) return; oblig = true; }
+        else if (cond === 'cirugia') oblig = cirugia;
+        else oblig = cond === true;
+        var a = vis[doc] || (vis[doc] = { obligatorio: false });
+        a.obligatorio = a.obligatorio || oblig;
+      });
+    });
+    return Object.keys(CAT.documentos).filter(function (k) { return vis[k]; }).map(function (k) {
+      var x = CAT.documentos[k];
+      return { clave: k, etiqueta: x.etiqueta, ayuda: x.ayuda, maximo: x.maximo, obligatorio: vis[k].obligatorio };
+    });
+  }
+  function construirAdjuntos() {
+    var docs = requeridos(leerDeclaracion());
+    var claves = docs.map(function (x) { return x.clave; });
+    adjuntos.forEach(function (a) {   // archivos de un documento que ya no se pide: se muestran para poder quitarlos
+      if (CAT.documentos[a.doc] && claves.indexOf(a.doc) < 0) {
+        var x = CAT.documentos[a.doc];
+        claves.push(a.doc);
+        docs.push({ clave: a.doc, etiqueta: x.etiqueta, ayuda: 'Ya no corresponde a los tipos que elegiste, pero lo enviaremos si lo dejas.', maximo: x.maximo, obligatorio: false });
+      }
+    });
+    $('adjuntosDinamicos').innerHTML = docs.map(function (x) {
+      return '<div class="doc-adjunto"><div class="subtitulo-seccion">' + esc(x.etiqueta) +
+        '<span class="etiqueta-doc ' + (x.obligatorio ? 'oblig' : 'opc') + '">' + (x.obligatorio ? 'Obligatorio' : 'Opcional') + '</span></div>' +
+        '<div class="nota">' + esc(x.ayuda) + '</div>' +
+        '<div class="zona-adjunto"><button type="button" class="btn-chico" data-adjuntar="' + esc(x.clave) + '">📷 Agregar foto o PDF</button>' +
+        '<ul class="adjuntos-lista" data-lista="' + esc(x.clave) + '"></ul>' +
+        '<div class="estado" data-estado="' + esc(x.clave) + '"></div></div></div>';
+    }).join('');
+    pintarAdjuntos();
+  }
+
   var categoriaElegida = 'medico';
-  document.querySelectorAll('[data-adjuntar]').forEach(function (b) {
-    b.onclick = function () { categoriaElegida = b.dataset.adjuntar; $('fileAdjunto').click(); };
+  $('adjuntosDinamicos').addEventListener('click', function (e) {
+    var b = e.target.closest ? e.target.closest('[data-adjuntar]') : null;
+    if (b) { categoriaElegida = b.dataset.adjuntar; $('fileAdjunto').click(); }
   });
   $('fileAdjunto').onchange = function (e) {
     var f = e.target.files && e.target.files[0];
     e.target.value = '';
     if (f) subirAdjunto(categoriaElegida, f);
   };
-  function estadoAdjunto(cat) { return $(cat === 'medico' ? 'estadoMedico' : 'estadoSustento'); }
+  function estadoAdjunto(cat) { return document.querySelector('[data-estado="' + cat + '"]') || document.createElement('div'); }
   function subirAdjunto(cat, archivo) {
     mensaje('');
-    var cuantos = adjuntos.filter(function (a) { return a.categoria === cat; }).length;
+    var cuantos = adjuntos.filter(function (a) { return a.doc === cat; }).length;
     if (cuantos >= (maxAdjuntos[cat] || 0)) { mensaje('Llegaste al máximo de archivos en esta sección.'); return; }
     if (archivo.size > 15 * 1024 * 1024 && !/^image\//.test(archivo.type || '')) { mensaje('El archivo pesa más de 15 MB.'); return; }
     subiendoAdjunto = true;
@@ -1042,8 +1276,8 @@ input.corto { max-width: 130px; }
         return;
       }
       adjuntos = x.d.adjuntos || [];
-      estadoAdjunto(cat).textContent = '✓ Archivo guardado';
       pintarAdjuntos();
+      estadoAdjunto(cat).textContent = '✓ Archivo guardado';
       actualizarBoton();
     }).catch(function (e) {
       subiendoAdjunto = false;
@@ -1055,14 +1289,14 @@ input.corto { max-width: 130px; }
     });
   }
   function pintarAdjuntos() {
-    [['medico', 'listaMedico'], ['sustento', 'listaSustento']].forEach(function (par) {
-      var lista = adjuntos.filter(function (a) { return a.categoria === par[0]; });
-      $(par[1]).innerHTML = lista.map(function (a) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-lista]'), function (ul) {
+      var lista = adjuntos.filter(function (a) { return a.doc === ul.dataset.lista; });
+      ul.innerHTML = lista.map(function (a) {
         return '<li><span>' + (a.pdf ? '📄' : '🖼️') + '</span><span class="nombre">' + esc(a.nombre) + '</span>' +
           '<button type="button" data-borrar="' + esc(a.id) + '" aria-label="Quitar archivo">×</button></li>';
       }).join('');
     });
-    document.querySelectorAll('[data-borrar]').forEach(function (b) {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-borrar]'), function (b) {
       b.onclick = function () {
         b.disabled = true;
         var fd = new FormData();
@@ -1075,9 +1309,10 @@ input.corto { max-width: 130px; }
     });
   }
   function validarAdjuntos() {
-    if (!adjuntos.some(function (a) { return a.categoria === 'medico'; })) return 'Adjunta la foto de la hoja llenada y sellada por tu médico.';
-    if (!adjuntos.some(function (a) { return a.categoria === 'sustento'; })) return 'Adjunta al menos un comprobante (factura o recibo).';
-    return '';
+    var falta = requeridos(leerDeclaracion()).filter(function (x) {
+      return x.obligatorio && !adjuntos.some(function (a) { return a.doc === x.clave; });
+    }).map(function (x) { return x.etiqueta; });
+    return falta.length ? 'Te falta adjuntar: ' + falta.join('; ') + '.' : '';
   }
 
   // ---------- Paso: texto y firma ----------
@@ -1129,10 +1364,13 @@ input.corto { max-width: 130px; }
       var pagoTxt = d.cuenta_registrada ? 'Cuenta ya registrada en Sanitas'
         : (g.forma === 'CHEQUE' ? 'Cheque (recojo en oficinas) · cuenta ' : 'Abono en cuenta ') + (g.tipo_cuenta === 'AHORROS' ? 'de ahorros' : 'corriente') + ' ' +
             esc(g.banco === 'OTRO' ? g.banco_otro : BANCOS[g.banco] || '') + ' N° ' + esc(g.n_cuenta) + ' (CCI ' + esc(g.cci) + ')';
-      h = '<p style="text-align:center"><b>SOLICITUD DE REEMBOLSO</b></p>' +
+      h = '<p style="text-align:center"><b>' + (d.reembolso.tipos.indexOf('ODONTOLOGICO') >= 0 ? 'SOLICITUD DE REEMBOLSO ODONTOLÓGICO' : 'SOLICITUD DE REEMBOLSO') + '</b></p>' +
         '<table><tr><th>Titular</th><td>' + nom(t) + ' · ' + esc(t.tipo_documento) + ' ' + esc(t.n_documento) + ' · ' + esc(t.edad) + ' años</td></tr>' +
         '<tr><th>Paciente</th><td>' + nom(p) + ' · ' + esc(p.tipo_documento) + ' ' + esc(p.n_documento) + ' · ' + esc(p.edad) + ' años · ' +
         (d.paciente.sexo === 'M' ? 'Masculino' : 'Femenino') + ' · ' + esc(PARENTESCOS[d.paciente_es_titular ? 'TITULAR' : d.paciente.parentesco] || '') + '</td></tr>' +
+        '<tr><th>Tipo de reembolso</th><td>' + d.reembolso.tipos.map(function (x) { return esc(tituloTipo(x)); }).join(', ') + '</td></tr>' +
+        '<tr><th>Fecha de la atención</th><td>' + esc(fechaLarga(d.reembolso.fecha_atencion)) + '</td></tr>' +
+        (d.reembolso.odontologico ? '<tr><th>Tratamientos</th><td>' + d.reembolso.odontologico.tratamientos.map(function (x) { return esc(CAT.tratamientos_odonto[x].titulo); }).join(', ') + '</td></tr>' : '') +
         '<tr><th>Forma de pago</th><td>' + pagoTxt + '</td></tr>' +
         '<tr><th>Adjuntos</th><td>' + adjuntos.length + ' archivo(s)</td></tr></table>' +
         '<div class="ley"><p>Las declaraciones anteriores son verdaderas y, en tal sentido, el afiliado/asegurado suscribe la presente declaración, la cual tendrá el carácter de declaración jurada. Asimismo, de conformidad con el artículo 25 inciso a) de la Ley General de Salud 26842, el afiliado/asegurado presta su consentimiento para que las clínicas o médicos tratantes proporcionen a la compañía cualquier información del acto médico, relacionado a la atención, tales como historia clínica, certificados e informes, dispensándolos de la reserva de información. Sin perjuicio de lo expuesto el afiliado/asegurado reconoce que las clínicas o médicos tratantes están exceptuados de la reserva de información, por lo que estos podrán brindar a la aseguradora o a la administradora del financiamiento toda la información relacionada con el acto médico del afiliado/asegurado, siempre que fuese con fines de reembolso, pago de beneficios, fiscalización o auditoría.</p>' +
@@ -1221,6 +1459,8 @@ input.corto { max-width: 130px; }
     if (formato === 'REEMBOLSO') {
       error = validarPago();
       if (error) { irA(pasos.indexOf('pasoPago') + 1); mensaje(error); return; }
+      error = validarTipos();
+      if (error) { irA(pasos.indexOf('pasoTipos') + 1); mensaje(error); return; }
       error = validarAdjuntos();
       if (error) { irA(pasos.indexOf('pasoAdjuntos') + 1); mensaje(error); return; }
     }
@@ -1260,7 +1500,8 @@ input.corto { max-width: 130px; }
             $('textoExito').textContent = 'Tu asesor ya la tiene y continuará con tu trámite.';
           } else {
             $('tituloExito').textContent = '¡Listo! Recibimos tu solicitud de reembolso';
-            $('textoExito').textContent = 'Tu asesor ya la tiene con tus documentos. Recuerda que todo reembolso está sujeto a las condiciones de tu plan de salud y a la validación de Auditoría Médica.';
+            $('textoExito').textContent = 'Tu asesor ya la tiene con tus documentos. Una vez que Sanitas recibe tus documentos completos, el plazo de pago es de ' + ((CAT && CAT.pago_dias_utiles) || 6) + ' días útiles (no aplica sábados, domingos ni feriados). Auditoría Médica podría pedirte más información, y todo reembolso está sujeto a las condiciones de tu plan de salud.';
+            try { localStorage.removeItem(claveBorrador); } catch (e) { /* sin almacenamiento */ }
           }
           $('pantallaExito').classList.add('activa');
           window.scrollTo(0, 0);
