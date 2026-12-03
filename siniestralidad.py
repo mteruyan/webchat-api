@@ -856,7 +856,7 @@ def leer_documento(contenido: bytes, content_type: str) -> dict | None:
         import planes
         from google.genai import types
         r, _modelo = planes._generar([types.Part.from_bytes(data=contenido, mime_type=content_type or "image/jpeg"),
-                                      _PROMPT_OCR], paciencia=10, temperature=0,
+                                      _PROMPT_OCR], paciencia=10, tarea="lectura_documento", temperature=0,
                                      response_mime_type="application/json", max_output_tokens=400)
         texto = (r.text or "").strip()
         texto = re.sub(r"^```(?:json)?|```$", "", texto).strip()
@@ -938,7 +938,7 @@ def _leer_json(prompt: str, contenido: bytes, content_type: str, max_tokens: int
         import planes
         from google.genai import types
         r, _modelo = planes._generar([types.Part.from_bytes(data=contenido, mime_type=content_type or "image/jpeg"),
-                                      prompt], paciencia=10, temperature=0,
+                                      prompt], paciencia=10, tarea="lectura_reembolso", temperature=0,
                                      response_mime_type="application/json", max_output_tokens=max_tokens)
         texto = re.sub(r"^```(?:json)?|```$", "", (r.text or "").strip()).strip()
         return json.loads(texto)

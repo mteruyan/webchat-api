@@ -36,6 +36,24 @@ CAMPANA_BACKOFFICE = "backoffice"
 MODELOS = [m for m in [os.environ.get("PLAN_IA_MODELO"), "gemini-3.8-flash", "gemini-3.5-flash",
                        "gemini-3.5-flash-lite"] if m]
 MODELO = MODELOS[0]
+
+# Un modelo por tipo de tarea (el grupo es lo que va antes del "_" en el nombre de la tarea):
+#  - lectura: DNI, comprobantes, recetas, hojas del médico. Extraer datos de una imagen no necesita un modelo grande.
+#  - consulta: respuestas al afiliado sobre su plan o las tarifas (más razonamiento).
+#  - transcripcion: pasar a texto el PDF del plan o de las tarifas (mucha salida; la fidelidad de las tablas importa).
+# Cada grupo se puede cambiar SIN tocar código con PLAN_IA_MODELO_<GRUPO> (p. ej. PLAN_IA_MODELO_LECTURA) y su
+# razonamiento con PLAN_IA_RAZONAMIENTO_<GRUPO> (minimal | low | medium | high). Si el primero no existe en Vertex
+# (404) o está saturado, se pasa al siguiente de la lista.
+_MODELOS_GRUPO = {
+    "lectura": ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite", "gemini-3.8-flash"],
+    "consulta": MODELOS,
+    "transcripcion": MODELOS,
+    "general": MODELOS,
+}
+_RAZONAMIENTO_GRUPO = {"lectura": "minimal", "consulta": "low", "transcripcion": "minimal", "general": "low"}
+# Precios aproximados en US$ por millón de tokens (entrada, salida), solo para el estimado de /ia/uso.
+PRECIOS_USD = {"gemini-3.8-flash": (0.75, 3.75), "gemini-3.5-flash": (0.30, 2.50),
+               "gemini-3.5-flash-lite": (0.30, 2.50), "gemini-3.1-flash-lite": (0.25, 1.50)}
 REGION = os.environ.get("PLAN_IA_REGION", "global")
 PROYECTO = os.environ.get("GOOGLE_CLOUD_PROJECT") or os.environ.get("PLAN_IA_PROYECTO") or "sanitas-recetas-prod"
 MAX_TOKENS_TRANSCRIPCION = 65535
@@ -47,7 +65,9 @@ RESPUESTA_RESPALDO = ("Tuve un problema para revisar tu plan en este momento �
 
 _cliente = None
 _cliente_lock = threading.Lock()
-_sin_thinking_budget: set = set()   # modelos que rechazaron thinking_budget (no se vuelve a intentar)
+_thinking_rechazado: set = set()    # (modelo, modo) que Vertex rechazó: no se vuelve a intentar ese modo
+_MODO_NIVEL, _MODO_PRESUPUESTO = "nivel", "presupuesto"
+_modelo_trabajo: dict = {}          # grupo -> modelo que funcionó la última vez
 _aviso_migracion = False
 
 
@@ -898,39 +918,159 @@ def es_saturacion(e: Exception) -> bool:
     return any(x in t for x in ("429", "RESOURCE_EXHAUSTED", "503", "UNAVAILABLE", "overloaded", "Overloaded"))
 
 
-def _generar(contents, paciencia: float = 90, **config):
+def _grupo_tarea(tarea: str) -> str:
+    g = (tarea or "general").split("_")[0]
+    return g if g in _MODELOS_GRUPO else "general"
+
+
+def _cadena_modelos(grupo: str) -> list:
+    """Modelos a probar para el grupo, en orden: el fijado por PLAN_IA_MODELO_<GRUPO>, el que funcionó la última
+    vez y el resto de la lista."""
+    especifico = os.environ.get(f"PLAN_IA_MODELO_{grupo.upper()}")
+    cadena = ([especifico] if especifico else []) + [m for m in _MODELOS_GRUPO[grupo] if m != especifico]
+    trabajo = _modelo_trabajo.get(grupo)
+    if trabajo in cadena:
+        cadena = [trabajo] + [m for m in cadena if m != trabajo]
+    return cadena
+
+
+def _intentos_razonamiento(modelo: str, config: dict, nivel: str, types) -> list:
+    """[(modo, config)] del más barato al último recurso. Los Gemini 3 controlan el razonamiento con
+    thinking_level; los 2.5 con thinking_budget. Si Vertex rechaza un modo para ese modelo se recuerda y se pasa al
+    siguiente; el último intento no lleva thinking_config. Sin esto el modelo "piensa" por defecto y esos tokens
+    se facturan como salida."""
+    if "thinking_config" in config:
+        return [("propio", dict(config))]
+    intentos = []
+    if nivel and (modelo, _MODO_NIVEL) not in _thinking_rechazado:
+        try:
+            intentos.append((_MODO_NIVEL, dict(config, thinking_config=types.ThinkingConfig(
+                thinking_level=str(nivel).upper()))))
+        except Exception:  # noqa: BLE001  (versión del SDK sin thinking_level o nivel inválido)
+            _thinking_rechazado.add((modelo, _MODO_NIVEL))
+    if (modelo, _MODO_PRESUPUESTO) not in _thinking_rechazado:
+        intentos.append((_MODO_PRESUPUESTO, dict(config, thinking_config=types.ThinkingConfig(thinking_budget=0))))
+    intentos.append(("ninguno", dict(config)))
+    return intentos
+
+
+_uso_pool = None
+
+
+def _registrar_uso(tarea: str, modelo: str, modo: str, respuesta, ms: int) -> None:
+    """Deja en el log (y en la tabla ia_uso, sin frenar la respuesta) los tokens de cada llamada a la IA."""
+    try:
+        uso = getattr(respuesta, "usage_metadata", None)
+        t_in = int(getattr(uso, "prompt_token_count", 0) or 0)
+        t_cache = int(getattr(uso, "cached_content_token_count", 0) or 0)
+        t_out = int(getattr(uso, "candidates_token_count", 0) or 0)
+        t_razon = int(getattr(uso, "thoughts_token_count", 0) or 0)
+        logger.info("IA_USO tarea=%s modelo=%s razonamiento=%s entrada=%s cache=%s salida=%s pensamiento=%s ms=%s",
+                    tarea, modelo, modo, t_in, t_cache, t_out, t_razon, ms)
+        global _uso_pool
+        if _uso_pool is None:
+            from concurrent.futures import ThreadPoolExecutor
+            _uso_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ia-uso")
+        _uso_pool.submit(_guardar_uso, (tarea[:60], modelo[:60], modo[:20], t_in, t_cache, t_out, t_razon, ms))
+    except Exception:  # noqa: BLE001
+        logger.debug("planes: no se pudo registrar el uso de la IA", exc_info=True)
+
+
+_aviso_ia_uso = False
+
+
+def _guardar_uso(fila: tuple) -> None:
+    global _aviso_ia_uso
+    conn = None
+    try:
+        conn = get_connection()
+        with conn.cursor() as cur:
+            cur.execute("""INSERT INTO ia_uso (tarea, modelo, razonamiento, tokens_entrada, tokens_cache,
+                                               tokens_salida, tokens_pensamiento, duracion_ms)
+                           VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""", fila)
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        with contextlib.suppress(Exception):
+            if conn:
+                conn.rollback()
+        if "ia_uso" in str(e) and not _aviso_ia_uso:
+            logger.warning("planes: falta ejecutar migracion_ia_uso.sql (el uso de la IA solo queda en el log)")
+            _aviso_ia_uso = True
+    finally:
+        if conn:
+            release_connection(conn)
+
+
+def resumen_uso(dias: int = 7) -> dict:
+    """Uso de la IA de los últimos `dias`, por tarea y modelo, con un costo estimado en US$."""
+    dias = max(1, min(int(dias or 7), 90))
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT tarea, modelo, COUNT(*), COALESCE(SUM(tokens_entrada),0),
+                                  COALESCE(SUM(tokens_cache),0), COALESCE(SUM(tokens_salida),0),
+                                  COALESCE(SUM(tokens_pensamiento),0), COALESCE(AVG(duracion_ms),0)::int
+                           FROM ia_uso WHERE creado_en >= now() - make_interval(days => %s)
+                           GROUP BY tarea, modelo ORDER BY 6 DESC, 4 DESC""", (dias,))
+            filas = cur.fetchall()
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        if "ia_uso" in str(e):
+            return {"error": "migracion", "detalle": "Falta ejecutar migracion_ia_uso.sql"}
+        raise
+    finally:
+        release_connection(conn)
+    salida, total = [], 0.0
+    for tarea, modelo, n, t_in, t_cache, t_out, t_pens, ms in filas:
+        p_in, p_out = PRECIOS_USD.get(modelo, (0.0, 0.0))
+        usd = ((t_in - t_cache) * p_in + t_cache * p_in * 0.1 + (t_out + t_pens) * p_out) / 1_000_000
+        total += usd
+        salida.append({"tarea": tarea, "modelo": modelo, "llamadas": n, "tokens_entrada": int(t_in),
+                       "tokens_cache": int(t_cache), "tokens_salida": int(t_out),
+                       "tokens_pensamiento": int(t_pens), "ms_promedio": ms, "usd_estimado": round(usd, 2)})
+    return {"dias": dias, "filas": salida, "usd_estimado_total": round(total, 2)}
+
+
+def _generar(contents, paciencia: float = 90, tarea: str = "general", razonamiento: str | None = None, **config):
     """generate_content con el primer modelo disponible. Devuelve (respuesta, modelo usado).
-    - Si un modelo no acepta thinking_config (los Gemini 3 usan otro parámetro), se reintenta sin él.
-    - Modelo inexistente (404): se pasa al siguiente y queda como modelo de trabajo.
+    - `tarea` elige el modelo y el nivel de razonamiento (ver _MODELOS_GRUPO) y es el nombre con que se registra el
+      uso de tokens: lectura_*, consulta_*, transcripcion_*.
+    - Si un modelo no acepta el control de razonamiento, se prueba el siguiente modo (ver _intentos_razonamiento).
+    - Modelo inexistente (404): se pasa al siguiente y queda como modelo de trabajo del grupo.
     - Google saturado (429/503): se reintenta el MISMO modelo esperando cada vez más (con algo de azar, para que
       los bloques que se leen en paralelo no reintenten todos a la vez), hasta `paciencia` segundos en total.
       Si sigue saturado, se prueba el siguiente modelo SOLO para esta llamada (no cambia el modelo de trabajo)."""
-    global MODELO
     import random
     from google.genai import types
-    pendientes = [MODELO] + [m for m in MODELOS if m != MODELO]
+    grupo = _grupo_tarea(tarea)
+    nivel = razonamiento or os.environ.get(f"PLAN_IA_RAZONAMIENTO_{grupo.upper()}") or _RAZONAMIENTO_GRUPO[grupo]
+    pendientes = _cadena_modelos(grupo)
     ultimo_error, por_saturacion = None, False
     for modelo in pendientes:
         espera_total, pausa = 0.0, 3.0
-        intentos = ([dict(config)] if modelo in _sin_thinking_budget
-                    else [dict(config, thinking_config=types.ThinkingConfig(thinking_budget=0)), dict(config)])
+        intentos = _intentos_razonamiento(modelo, config, nivel, types)
         while intentos:
-            cfg = intentos[0]
+            modo, cfg = intentos[0]
+            inicio = time.monotonic()
             try:
                 r = _gemini().models.generate_content(model=modelo, contents=contents,
                                                       config=types.GenerateContentConfig(**cfg))
-                if modelo != MODELO and not por_saturacion:
-                    logger.warning("planes: se usa el modelo %s (el configurado no está disponible)", modelo)
-                    MODELO = modelo
+                if modelo != pendientes[0] and not por_saturacion:
+                    logger.warning("planes: se usa el modelo %s para %s (el configurado no está disponible)",
+                                   modelo, grupo)
+                    _modelo_trabajo[grupo] = modelo
                 if espera_total:
                     logger.info("planes: %s respondió tras %.0f s de reintentos por saturación", modelo, espera_total)
+                _registrar_uso(tarea, modelo, modo, r, int((time.monotonic() - inicio) * 1000))
                 return r, modelo
             except Exception as e:  # noqa: BLE001
                 ultimo_error = e
                 texto = str(e)
-                if "thinking" in texto.lower() and "thinking_config" in cfg:
-                    _sin_thinking_budget.add(modelo)
-                    intentos.pop(0)     # este modelo no acepta thinking_budget: sin él
+                if "thinking" in texto.lower() and modo in (_MODO_NIVEL, _MODO_PRESUPUESTO):
+                    _thinking_rechazado.add((modelo, modo))
+                    logger.warning("planes: %s no acepta el modo de razonamiento '%s'; se prueba el siguiente",
+                                   modelo, modo)
+                    intentos.pop(0)
                     continue
                 if "404" in texto or "NOT_FOUND" in texto:
                     logger.warning("planes: el modelo %s no está disponible en Vertex AI (%s)", modelo, REGION)
@@ -1015,7 +1155,7 @@ def _transcribir_bloque(pdf: bytes, desde: int, hasta: int, total: int,
     from google.genai import types
     prompt = _prompt_anexo(desde, hasta, total, documento_completo) if anexo else _prompt_transcripcion(desde, hasta, total, documento_completo)
     respuesta, _modelo = _generar([types.Part.from_bytes(data=pdf, mime_type="application/pdf"), prompt],
-                                  temperature=0, max_output_tokens=MAX_TOKENS_TRANSCRIPCION)
+                                  tarea="transcripcion_plan", temperature=0, max_output_tokens=MAX_TOKENS_TRANSCRIPCION)
     texto = (respuesta.text or "").strip()
     try:
         cortado = "MAX_TOKENS" in str(respuesta.candidates[0].finish_reason)
@@ -1352,7 +1492,7 @@ def responder(conversacion_id: int, dni: str, pregunta: str, plan_id: int | None
     texto, t_in, t_cache, t_out = "", None, None, None
     for intento in (1, 2):
         try:
-            respuesta, _modelo = _generar(contenidos, paciencia=4, system_instruction=instruccion,
+            respuesta, _modelo = _generar(contenidos, paciencia=4, tarea="consulta_plan", system_instruction=instruccion,
                                           temperature=0.2, max_output_tokens=8192)
             texto = (respuesta.text or "").strip()
             uso = getattr(respuesta, "usage_metadata", None)

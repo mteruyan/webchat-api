@@ -75,6 +75,67 @@
   #nuevoMenuCaja .ayuda { font-size: 11.5px; color: var(--texto-suave); margin: -4px 0 8px; }
 
   #vacio { text-align: center; color: var(--texto-suave); padding: 60px 20px; font-size: 14px; }
+
+  /* ===== Organización por temas ===== */
+  #editorBarra { position: sticky; top: 0; z-index: 20; background: var(--fondo); padding: 12px 16px 10px; }
+  #editorBarra .caja { max-width: 780px; margin: 0 auto; position: relative; }
+  #buscador { width: 100%; height: 42px; padding: 0 14px 0 40px; font-size: 14px; background: #fff; }
+  #editorBarra .lupa { position: absolute; left: 13px; top: 11px; font-size: 15px; pointer-events: none; opacity: .6; }
+  #vistas, #resultadosBusqueda { max-width: 780px; margin: 0 auto; padding: 4px 16px 60px; }
+  .nav-compacto a { height: 38px !important; font-size: 13.5px !important; gap: 10px !important; }
+  .sofi-nav a .ico { width: 20px; text-align: center; flex: none; font-size: 15px; }
+  .sofi-nav a .txt { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .sofi-nav a .punto { display: none; width: 8px; height: 8px; border-radius: 50%; background: #F5A524; margin-left: auto; flex: none; }
+  .sofi-nav a.con-cambios .punto { display: block; }
+  .sofi-nav a .punto + .insignia { margin-left: 6px; }
+  .sofi-nav a .insignia { background: rgba(255,255,255,.16) !important; color: #DCE8F5 !important; font-weight: 600 !important; min-width: 22px; height: 20px !important; font-size: 11.5px !important; }
+  #navEditor { display: contents; }
+  @media (min-width: 901px) { body.sofi { grid-template-columns: 272px minmax(0, 1fr); } }
+
+  .nodo-acordeon { background: #fff; border: 1px solid var(--borde); border-radius: 12px; margin-bottom: 8px; }
+  .nodo-acordeon[open] { border-color: var(--borde-fuerte); box-shadow: 0 4px 16px rgba(16,35,58,.06); }
+  .nodo-acordeon > summary { list-style: none; cursor: pointer; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 11px 14px; }
+  .nodo-acordeon > summary::-webkit-details-marker { display: none; }
+  .nodo-acordeon > summary::before { content: '▸'; color: var(--texto-suave); font-size: 12px; transition: transform .15s; }
+  .nodo-acordeon[open] > summary::before { transform: rotate(90deg); }
+  .nodo-acordeon .codigo { font-weight: 700; font-size: 13.5px; }
+  .nodo-acordeon .tipo-badge { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: var(--fondo); color: var(--texto-suave); font-weight: 600; }
+  .nodo-acordeon .chip-campana { font-size: 10.5px; padding: 2px 8px; border-radius: 999px; background: #E6F6F8; color: #12899A; font-weight: 600; }
+  .nodo-acordeon .prev, .resultado .prev { flex-basis: 100%; display: block; font-size: 12.5px; color: var(--texto-suave); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; margin-left: 20px; }
+  .nodo-acordeon[open] > summary .prev { display: none; }
+  .nodo-acordeon > .nodo-card { border: 0; border-top: 1px solid var(--borde); border-radius: 0 0 12px 12px; margin: 0; }
+  .barra-vista { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 4px 0 12px; }
+  .barra-vista .rd-mini { flex: 1; font-size: 12.5px; color: var(--texto-suave); }
+  .barra-vista select { padding: 5px 10px; border: 1.5px solid var(--borde-fuerte); font-size: 12.5px; background: #fff; max-width: 220px; }
+  .resaltado { animation: resalte 2.2s ease; }
+  @keyframes resalte { 0%, 60% { box-shadow: 0 0 0 4px rgba(245,165,36,.55); } 100% { box-shadow: 0 0 0 0 rgba(245,165,36,0); } }
+
+  .cfg-card { transition: border-color .15s; }
+  .cfg-card.sucio { border-color: #F5A524; box-shadow: inset 3px 0 0 #F5A524; }
+  .cfg-cab { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+  .cfg-cab b { font-size: 14px; }
+  .cfg-clave { display: block; font-size: 10.5px; color: #8A97A6; margin-top: 2px; font-family: ui-monospace, Menlo, monospace; }
+  .cfg-ayuda { font-size: 12.5px; line-height: 1.5; color: var(--texto-suave); margin: 4px 0 10px; }
+  .cfg-card input.cfg-campo, .cfg-card textarea.cfg-campo { width: 100%; padding: 9px 11px; font-size: 13.5px; line-height: 1.5; }
+  .cfg-card input.cfg-campo { height: 40px; }
+  .cfg-card .guardar-fila { align-items: center; }
+  .cfg-card .aviso-sucio { display: none; margin-right: auto; font-size: 12px; font-weight: 600; color: #B8650A; }
+  .cfg-card.sucio .aviso-sucio { display: inline; }
+  .interruptor { display: inline-flex; align-items: center; gap: 8px; cursor: pointer; flex: none; }
+  .interruptor input { position: absolute; opacity: 0; width: 0; height: 0; }
+  .interruptor .pista { width: 42px; height: 24px; border-radius: 12px; background: #B7C4D1; position: relative; transition: background .15s; }
+  .interruptor .pista::after { content: ''; position: absolute; left: 3px; top: 3px; width: 18px; height: 18px; border-radius: 50%; background: #fff; transition: transform .15s; box-shadow: 0 1px 3px rgba(0,0,0,.25); }
+  .interruptor input:checked + .pista { background: var(--verde); }
+  .interruptor input:checked + .pista::after { transform: translateX(18px); }
+  .interruptor input:focus-visible + .pista { outline: 3px solid rgba(10,76,140,.35); }
+  .interruptor .estado-sw { font-size: 12.5px; font-weight: 700; color: var(--texto-suave); min-width: 84px; }
+
+  .resultado { display: flex; gap: 10px; align-items: flex-start; background: #fff; border: 1px solid var(--borde); border-radius: 12px; padding: 12px 14px; margin-bottom: 8px; text-decoration: none; color: var(--texto); }
+  .resultado:hover { border-color: var(--azul); background: #F4F9FF; }
+  .resultado .ico { font-size: 18px; }
+  .resultado .prev { margin-left: 0; }
+  .rd-mini { font-size: 12px; color: var(--texto-suave); }
+  #nuevoMenuWrap { margin-top: 0; padding-bottom: 6px; }
 </style>
 <link rel="icon" type="image/png" href="/static/imagenes/sofi-cara-chica.png">
 <style id="sofi-css">
@@ -339,19 +400,19 @@ body.sofi .conv-item .badge { background: var(--coral); }
   </div>
   <nav class="sofi-nav" aria-label="Menú principal">
     <div class="nav-logo"><img class="sello" src="/static/imagenes/sofi-cara-chica.png" alt="Sofi" width="40" height="40"><b>Sofi Desk</b></div>
-    <div class="nav-links"><a href="#" class="actual" onclick="return false"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg><span>Contenido del bot</span></a></div>
+    <div id="navEditor"></div>
     <div class="nav-seccion">Ir a</div>
     <div class="nav-links"><a href="/asesor" class=""><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 14v-2a9 9 0 0 1 18 0v2"/><rect x="3" y="14" width="4" height="6" rx="1.5"/><rect x="17" y="14" width="4" height="6" rx="1.5"/></svg><span>Asesor</span></a><a href="/supervisor" class=""><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></svg><span>Supervisor</span></a><a href="/dashboard" class=""><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20V10"/><path d="M10 20V4"/><path d="M16 20v-7"/><path d="M22 20H2"/></svg><span>Dashboard</span></a></div>
     <div class="nav-usuario"><div class="fila"><div class="avatar-nav" id="navAvatar">--</div><div style="min-width:0"><b id="navNombre">Usuario</b><small>Editor</small></div></div>
       <a href="#" id="navSalir">Cerrar sesión</a></div>
   </nav>
   <div id="barraConectado">
-    <div class="sofi-icono" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></div><div class="sofi-titulo"><h1>Contenido del bot</h1><span>Los cambios se publican a Sofi al guardar</span></div>
+    <div class="sofi-icono" aria-hidden="true"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4z"/></svg></div><div class="sofi-titulo"><h1 id="tituloVista">Contenido del bot</h1><span id="descVista">Los cambios se publican a Sofi al guardar</span></div>
     <span class="estado" id="estadoTexto"></span>
     <button class="gris chico" id="btnSalir">Cerrar sesión</button>
   </div>
-  <div class="sofi-contenido">
-  <div id="configGlobalWrap"><div id="configGlobal"></div></div>
+  <div class="sofi-contenido" id="sofiContenido">
+  <div id="editorBarra"><div class="caja"><span class="lupa" aria-hidden="true">🔍</span><input id="buscador" type="search" autocomplete="off" placeholder="Buscar un mensaje, menú o ajuste (ej. SMS, encuesta, medicamentos)…"></div></div>
   <div id="nuevoMenuWrap" style="display:none;">
     <button class="chico gris" id="btnAbrirNuevoMenu">➕ Nuevo menú</button>
     <div id="nuevoMenuCaja">
@@ -372,9 +433,8 @@ body.sofi .conv-item .badge { background: var(--coral); }
       </div>
     </div>
   </div>
-  <div id="contenido">
-    <div id="vacio">Conéctate para ver y editar los textos del bot.</div>
-  </div>
+  <div id="resultadosBusqueda" style="display:none"></div>
+  <div id="vistas"><div id="vistaInicial"><div id="vacio">Conéctate para ver y editar los textos del bot.</div></div></div>
 
 </div>
 <script>
@@ -421,10 +481,7 @@ document.getElementById('btnConectar').onclick = async () => {
   document.getElementById('login').style.display = 'none';
   document.getElementById('barraConectado').classList.add('activa');
   document.getElementById('estadoTexto').textContent = `Conectado como ${data.nombre_display}`;
-  document.getElementById('nuevoMenuWrap').style.display = 'block';
-  cargarConfiguracion();
-  cargarNodos();
-  cargarCampanasNuevoMenu();
+  arrancarEditor();
 };
 
 document.getElementById('btnSalir').onclick = () => {
@@ -436,9 +493,7 @@ document.getElementById('btnSalir').onclick = () => {
   document.getElementById('btnConectar').disabled = false;
   document.getElementById('btnConectar').textContent = 'Ingresar';
   document.getElementById('password').value = '';
-  document.getElementById('contenido').innerHTML = '<div id="vacio">Conéctate para ver y editar los textos del bot.</div>';
-  document.getElementById('configGlobal').innerHTML = '';
-  document.getElementById('nuevoMenuWrap').style.display = 'none';
+  limpiarEditor();
   document.getElementById('nuevoMenuCaja').classList.remove('abierta');
 };
 
@@ -495,67 +550,282 @@ document.getElementById('btnCrearNuevoMenu').onclick = async () => {
     document.getElementById('nuevoMenuCodigo').value = '';
     document.getElementById('nuevoMenuTexto').value = '';
     document.getElementById('nuevoMenuCampana').value = '';
-    await cargarNodos();
+    await cargarNodos(codigo);
     alert(`Menú "${codigo}" creado. Ábrelo en la lista para agregarle botones, y agrégale un botón desde otro menú que lleve hacia él.`);
   } finally {
     boton.disabled = false; boton.textContent = 'Crear menú';
   }
 };
 
+// ============================================================================
+// Organización por temas: menú izquierdo + una vista por tema (antes todo era una lista larga)
+// ============================================================================
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const norm = (s) => String(s == null ? '' : s).normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase();
+
+// --- Temas de ajustes (mensajes automáticos y configuración). Cada clave se asigna a un tema en META.
+const SECCIONES = [
+  { id: 'chat', icono: '💬', nombre: 'Mensajes del chat', desc: 'Lo que Sofi le dice al cliente durante la conversación con el asesor.' },
+  { id: 'pedido', icono: '📦', nombre: 'Pedido de medicamentos', desc: 'Avisos de estado del pedido y aviso al cerrar la conversación.' },
+  { id: 'cola', icono: '⏱️', nombre: 'Cola y tiempos de espera', desc: 'Cuánto espera el cliente y cuándo se alerta al equipo.' },
+  { id: 'sms', icono: '✉️', nombre: 'SMS al cliente', desc: 'Textos de los SMS automáticos y cómo se arman sus enlaces.' },
+  { id: 'encuesta', icono: '⭐', nombre: 'Encuesta de satisfacción', desc: 'Cuándo se envía la encuesta, a quién y qué textos usa.' },
+  { id: 'widget', icono: '🪟', nombre: 'Widget del chat', desc: 'Título y sonido de la ventana del chat en el sitio web.' },
+  { id: 'teaser', icono: '👋', nombre: 'Teaser de Sofi', desc: 'El mensaje con accesos rápidos que aparece sobre la burbuja del chat.' },
+  { id: 'whatsapp', icono: '🟢', nombre: 'WhatsApp → webchat', desc: 'Botones de WhatsApp del sitio que abren el webchat.' },
+  { id: 'etapas', icono: '🧪', nombre: 'Opciones por etapas', desc: 'Tarifas 2027 y Mi plan de salud: se activan para todos o solo para probadores.' },
+  { id: 'avisos', icono: '📢', nombre: 'Avisos y datos del cliente', desc: 'Aviso en el login de las consolas y actualización de datos del cliente.' },
+  { id: 'otros', icono: '🧩', nombre: 'Otros ajustes', desc: 'Ajustes que todavía no están clasificados.' },
+];
+// clave: [tema, título corto, tipo (si_no | numero | linea | texto), subtítulo opcional]
+const META = {
+  mensaje_bienvenida_asesor: ['chat', 'Bienvenida al asignar un asesor', 'texto'],
+  mensaje_espera_asesor: ['chat', 'Cliente esperando respuesta del asesor', 'texto'],
+  mensaje_inactividad_5min: ['chat', 'Aviso por 5 minutos sin actividad', 'texto'],
+  mensaje_cierre_conversacion: ['chat', 'Al cerrar la conversación', 'texto'],
+  mensaje_subiendo_archivo: ['chat', 'Mientras se sube un archivo', 'texto'],
+  mensaje_opcion_invalida: ['chat', 'Opción de menú que no existe', 'texto'],
+  mensaje_feriado: ['chat', 'Campaña sin atención por feriado', 'texto'],
+  estado_solicitud_coordinacion: ['pedido', 'Estado «En coordinación»', 'texto'],
+  estado_solicitud_contacto: ['pedido', 'Estado «La farmacia te contactará»', 'texto'],
+  estado_solicitud_despachado: ['pedido', 'Estado «Despachado»', 'texto'],
+  estado_solicitud_entregado: ['pedido', 'Estado «Entregado»', 'texto'],
+  aviso_cierre_marcador: ['pedido', 'Aviso al cerrar: texto que lo activa', 'linea'],
+  espera_cola_activa: ['cola', 'Tarjeta de espera en el chat', 'si_no'],
+  cola_aviso_minutos: ['cola', 'Minutos de espera para ofrecer «Avísame»', 'numero'],
+  mensaje_en_cola_guardado: ['cola', 'Cliente en cola: conversación guardada', 'texto'],
+  tope_sin_respuesta: ['cola', 'Tope de clientes sin primera respuesta por asesor', 'numero'],
+  alerta_primera_respuesta_min: ['cola', 'Alerta de primera respuesta (minutos)', 'numero'],
+  mensaje_sms_saliente: ['sms', 'SMS: pedir que le escriban de vuelta', 'texto'],
+  mensaje_sms_invitacion: ['sms', 'SMS: invitación a un número nuevo', 'texto'],
+  mensaje_sms_respuesta_asesor: ['sms', 'SMS: el asesor respondió y no lo leyó', 'texto'],
+  mensaje_sms_aviso_cierre: ['sms', 'SMS: aviso al cerrar', 'texto'],
+  mensaje_sms_turno: ['sms', 'SMS: «Avísame cuando me toque»', 'texto'],
+  sms_abrir_en_app: ['sms', 'Los enlaces abren el app Sofi', 'si_no'],
+  widget_url: ['sms', 'Página web donde vive el widget', 'linea'],
+  encuesta_sms_activo: ['encuesta', 'Encuesta por SMS', 'si_no', 'Cuándo y a quién'],
+  encuesta_sms_espera_minutos: ['encuesta', 'Minutos de espera antes del SMS', 'numero', 'Cuándo y a quién'],
+  encuesta_sms_campanas: ['encuesta', 'Campañas que reciben el SMS', 'linea', 'Cuándo y a quién'],
+  encuesta_sms_tope_diario: ['encuesta', 'Máximo de SMS de encuesta por día', 'numero', 'Cuándo y a quién'],
+  encuesta_excluir_etiquetas: ['encuesta', 'Etiquetas de cierre sin encuesta', 'linea', 'Cuándo y a quién'],
+  alerta_encuesta_asesor: ['encuesta', 'Avisar al asesor si la nota es 1 o 2', 'si_no', 'Alertas y agradecimiento'],
+  agradecimiento_encuesta_activo: ['encuesta', 'Agradecer comentarios positivos', 'si_no', 'Alertas y agradecimiento'],
+  mensaje_agradecimiento_encuesta: ['encuesta', 'Texto del agradecimiento', 'texto', 'Alertas y agradecimiento'],
+  mensaje_sms_encuesta: ['encuesta', 'Texto del SMS de la encuesta', 'texto', 'Alertas y agradecimiento'],
+  titulo_widget: ['widget', 'Título del encabezado del chat', 'linea'],
+  sonido_notificacion_widget: ['widget', 'Sonido de mensaje nuevo', 'linea'],
+  teaser_activo: ['teaser', 'Mostrar el teaser', 'si_no', 'Encendido'],
+  teaser_en_celular: ['teaser', 'Mostrarlo también en celulares', 'si_no', 'Encendido'],
+  teaser_promo_app: ['teaser', 'Invitar a instalar el app', 'si_no', 'Encendido'],
+  teaser_mensaje: ['teaser', 'Texto del mensaje', 'texto', 'Contenido'],
+  teaser_opciones: ['teaser', 'Botones de acceso rápido', 'texto', 'Contenido'],
+  teaser_retraso_segundos: ['teaser', 'Segundos antes de aparecer', 'numero', 'Cuándo aparece'],
+  teaser_dias_sin_mostrar: ['teaser', 'Días sin mostrarlo si lo cierran', 'numero', 'Cuándo aparece'],
+  teaser_rutas_excluidas: ['teaser', 'Páginas donde NO se muestra', 'linea', 'Cuándo aparece'],
+  teaser_no_tapar: ['teaser', 'Elementos que nunca debe tapar', 'linea', 'Cuándo aparece'],
+  whatsapp_a_webchat_activo: ['whatsapp', 'Activar: abrir el webchat en vez de WhatsApp', 'si_no'],
+  whatsapp_a_webchat: ['whatsapp', 'Números y destino de cada botón', 'texto'],
+  tarifas_2027_activo: ['etapas', 'Mostrar a todos los clientes', 'si_no', 'Tarifas 2027'],
+  tarifas_2027_testers: ['etapas', 'Celulares probadores', 'linea', 'Tarifas 2027'],
+  tarifas_2027_contexto: ['etapas', 'Información general para la IA', 'texto', 'Tarifas 2027'],
+  plan_salud_activo: ['etapas', 'Mostrar a todos los clientes', 'si_no', 'Mi plan de salud'],
+  plan_salud_testers: ['etapas', 'Celulares probadores', 'linea', 'Mi plan de salud'],
+  mensaje_sms_plan_listo: ['etapas', 'SMS: el plan ya está cargado', 'texto', 'Mi plan de salud'],
+  mensaje_sms_plan_rechazado: ['etapas', 'SMS: no se pudo obtener el plan', 'texto', 'Mi plan de salud'],
+  banner_login: ['avisos', 'Aviso en la pantalla de login', 'texto', 'Consolas'],
+  actualizacion_datos_url: ['avisos', 'Página para actualizar celular y correo', 'linea', 'Actualización de datos del cliente'],
+  actualizacion_datos_dias: ['avisos', 'Días sin volver a invitar', 'numero', 'Actualización de datos del cliente'],
+};
+
+// --- Menús del bot (nodos): se agrupan por flujo según el prefijo del código
+const GRUPOS_NODOS = [
+  { id: 'g_inicio', icono: '🏠', nombre: 'Inicio y menú principal', pref: ['webchat_', 'menu_'], desc: 'Saludo, validación de datos y menú principal del chat.' },
+  { id: 'g_med', icono: '💊', nombre: 'Entrega de medicamentos', pref: ['med_', 'medicamentos_'], desc: 'Menús y formularios del pedido de medicamentos.' },
+  { id: 'g_consultas', icono: '💬', nombre: 'Consultas generales', pref: ['consultas_'], desc: 'Menús de consultas generales.' },
+  { id: 'g_sctr', icono: '🛡️', nombre: 'Venta de SCTR', pref: ['sctr_'], desc: 'Flujo de compra de SCTR.' },
+  { id: 'g_eps', icono: '🏥', nombre: 'Contratar una EPS', pref: ['eps_'], desc: 'Flujo de venta de EPS.' },
+  { id: 'g_pases', icono: '🎫', nombre: 'Pases de atención', pref: ['pases_'], desc: 'Menús de pases de atención.' },
+  { id: 'g_tarifas', icono: '💲', nombre: 'Tarifas 2027', pref: ['tarifas2027_', 'tarifas_'], desc: 'Menús de la consulta de tarifas 2027.' },
+  { id: 'g_mad', icono: '🚑', nombre: 'Médico a domicilio y ambulancia', pref: ['mad_'], desc: 'Menús de médico a domicilio y ambulancia.' },
+  { id: 'g_plan', icono: '📋', nombre: 'Mi plan de salud', pref: ['plan_'], desc: 'Menús de Mi plan de salud.' },
+  { id: 'g_otros', icono: '🧩', nombre: 'Otros menús', pref: [], desc: 'Menús que no pertenecen a un flujo conocido.' },
+];
+const grupoDeNodo = (codigo) =>
+  (GRUPOS_NODOS.find((g) => g.pref.some((p) => String(codigo).startsWith(p))) || GRUPOS_NODOS[GRUPOS_NODOS.length - 1]).id;
+
+let configItems = [];
+let vistas = {};            // vista ya armada por tema (se conserva al navegar, para no perder lo que estás escribiendo)
+let vistaActual = null;
+let sinCargarConfig = false;
+
+const infoItem = (it) => {
+  const m = META[it.clave];
+  return { seccion: m ? m[0] : 'otros', titulo: m ? m[1] : it.etiqueta, tipo: m ? m[2] : 'texto', sub: m ? (m[3] || '') : '' };
+};
+const esSi = (v) => /^\s*(si|sí|s|1|true|on)\s*$/i.test(String(v || ''));
+
+// ---------------------------------------------------------------- carga
 async function cargarConfiguracion() {
-  const cont = document.getElementById('configGlobal');
   try {
-    const resp = await fetch(`${urlBaseGuardada}/editor/configuracion`, {
-      headers: { 'Authorization': `Bearer ${tokenGuardado}` },
-    });
+    const resp = await fetch(`${urlBaseGuardada}/editor/configuracion`, { headers: { 'Authorization': `Bearer ${tokenGuardado}` } });
     if (!resp.ok) throw new Error('fallo');
-    const items = await resp.json();
-    renderConfiguracion(items);
+    configItems = await resp.json();
+    sinCargarConfig = false;
   } catch (e) {
-    cont.innerHTML = '';
+    configItems = []; sinCargarConfig = true;
   }
 }
 
-function renderConfiguracion(items) {
-  const cont = document.getElementById('configGlobal');
-  cont.innerHTML = '';
-  if (!items || items.length === 0) return;
+async function cargarNodos(irACodigo) {
+  try {
+    const resp = await fetch(`${urlBaseGuardada}/editor/nodos`, { headers: { 'Authorization': `Bearer ${tokenGuardado}` } });
+    if (!resp.ok) throw new Error('fallo');
+    nodos = await resp.json();
+  } catch (e) {
+    nodos = []; alert('No se pudieron cargar los menús del bot. Intenta de nuevo.');
+  }
+  Object.keys(vistas).filter((k) => k.startsWith('g_')).forEach((k) => { vistas[k].remove(); delete vistas[k]; });
+  construirNav();
+  irA(irACodigo ? grupoDeNodo(irACodigo) : (vistaActual || primeraVista()), irACodigo);
+}
 
-  const titulo = document.createElement('div');
-  titulo.className = 'config-seccion-titulo';
-  titulo.textContent = 'Mensajes automáticos';
-  cont.appendChild(titulo);
+const nodosDe = (gid) => nodos.filter((n) => grupoDeNodo(n.codigo) === gid);
+const seccionesConItems = () => SECCIONES.filter((s) => configItems.some((it) => infoItem(it).seccion === s.id));
+function primeraVista() {
+  const g = GRUPOS_NODOS.find((x) => nodosDe(x.id).length);
+  return g ? g.id : (seccionesConItems()[0] || {}).id || null;
+}
 
-  items.forEach(item => {
-    const card = document.createElement('div');
-    card.className = 'nodo-card';
+async function arrancarEditor() {
+  vistaActual = null;
+  await Promise.all([cargarConfiguracion(), cargarCampanasNuevoMenu()]);
+  await cargarNodos();
+}
 
-    const cabecera = document.createElement('div');
-    cabecera.className = 'cabecera';
-    cabecera.innerHTML = `<span class="codigo">${item.etiqueta}</span>`;
-    card.appendChild(cabecera);
-
-    const textarea = document.createElement('textarea');
-    textarea.value = item.valor || '';
-    card.appendChild(textarea);
-
-    const guardarFila = document.createElement('div');
-    guardarFila.className = 'guardar-fila';
-    const btnGuardar = document.createElement('button');
-    btnGuardar.className = 'chico';
-    btnGuardar.textContent = 'Guardar';
-    btnGuardar.onclick = () => guardarConfiguracion(item.clave, textarea.value, btnGuardar);
-    guardarFila.appendChild(btnGuardar);
-    card.appendChild(guardarFila);
-
-    cont.appendChild(card);
+// ---------------------------------------------------------------- menú izquierdo
+function construirNav() {
+  const cont = $('navEditor');
+  const link = (id, icono, nombre, n) =>
+    `<a href="#" data-vista="${id}" class="${id === vistaActual ? 'actual' : ''}"><span class="ico">${icono}</span><span class="txt">${esc(nombre)}</span>` +
+    `<i class="punto" title="Cambios sin guardar"></i>${n ? `<span class="insignia">${n}</span>` : ''}</a>`;
+  const gs = GRUPOS_NODOS.filter((g) => nodosDe(g.id).length);
+  const ss = seccionesConItems();
+  cont.innerHTML =
+    (gs.length ? `<div class="nav-seccion">Menús y flujos del bot</div><div class="nav-links nav-compacto">${gs.map((g) => link(g.id, g.icono, g.nombre, nodosDe(g.id).length)).join('')}</div>` : '') +
+    (sinCargarConfig ? '<div class="nav-seccion">⚠ Ajustes no disponibles</div>' : '') +
+    (ss.length ? `<div class="nav-seccion">Mensajes y ajustes</div><div class="nav-links nav-compacto">${ss.map((s) => link(s.id, s.icono, s.nombre, configItems.filter((it) => infoItem(it).seccion === s.id).length)).join('')}</div>` : '');
+  cont.querySelectorAll('a[data-vista]').forEach((a) => {
+    a.onclick = (e) => { e.preventDefault(); $('buscador').value = ''; irA(a.dataset.vista); };
   });
+  marcarPuntos();
+}
+
+function marcarPuntos() {
+  document.querySelectorAll('#navEditor a[data-vista]').forEach((a) => {
+    const v = vistas[a.dataset.vista];
+    a.classList.toggle('con-cambios', !!(v && v.querySelector('.cfg-card.sucio')));
+  });
+}
+
+// ---------------------------------------------------------------- navegación
+function irA(id, resaltar) {
+  const esGrupo = GRUPOS_NODOS.some((g) => g.id === id);
+  const meta = esGrupo ? GRUPOS_NODOS.find((g) => g.id === id) : SECCIONES.find((s) => s.id === id);
+  if (!meta) { $('tituloVista').textContent = 'Contenido del bot'; $('descVista').textContent = 'Los cambios se publican a Sofi al guardar'; return; }
+  vistaActual = id;
+  $('buscador').value = '';
+  $('resultadosBusqueda').style.display = 'none';
+  $('vistas').style.display = '';
+  $('vistaInicial').style.display = 'none';
+  document.querySelectorAll('#navEditor a[data-vista]').forEach((a) => a.classList.toggle('actual', a.dataset.vista === id));
+  $('tituloVista').textContent = meta.nombre;
+  $('descVista').textContent = meta.desc;
+  $('nuevoMenuWrap').style.display = esGrupo ? 'block' : 'none';
+  if (!vistas[id]) {
+    vistas[id] = esGrupo ? armarVistaNodos(id) : armarVistaConfig(id);
+    $('vistas').appendChild(vistas[id]);
+  }
+  Object.keys(vistas).forEach((k) => { vistas[k].style.display = k === id ? '' : 'none'; });
+  $('sofiContenido').scrollTop = 0;
+  if (resaltar) {
+    const el = vistas[id].querySelector(`[data-clave="${resaltar}"], [data-codigo="${resaltar}"]`);
+    if (el) {
+      if (el.tagName === 'DETAILS') el.open = true;
+      el.scrollIntoView({ block: 'center' });
+      el.classList.add('resaltado'); setTimeout(() => el.classList.remove('resaltado'), 2200);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- vista de ajustes
+function armarVistaConfig(id) {
+  const cont = document.createElement('div'); cont.className = 'vista';
+  const items = configItems.filter((it) => infoItem(it).seccion === id);
+  let subActual = null;
+  items.forEach((it) => {
+    const inf = infoItem(it);
+    if (inf.sub && inf.sub !== subActual) {
+      const h = document.createElement('div'); h.className = 'campana-header'; h.textContent = inf.sub; cont.appendChild(h);
+    }
+    subActual = inf.sub;
+    cont.appendChild(armarTarjetaConfig(it, inf));
+  });
+  if (!items.length) cont.innerHTML = '<div id="vacio">No hay ajustes en este tema.</div>';
+  return cont;
+}
+
+function armarTarjetaConfig(it, inf) {
+  const card = document.createElement('div');
+  card.className = 'nodo-card cfg-card'; card.dataset.clave = it.clave;
+  const cab = document.createElement('div'); cab.className = 'cfg-cab';
+  cab.innerHTML = `<div style="min-width:0"><b>${esc(inf.titulo)}</b><code class="cfg-clave">${esc(it.clave)}</code></div>`;
+  let leer;
+  let inicial = it.valor || '';
+  if (inf.tipo === 'si_no') {
+    const sw = document.createElement('label'); sw.className = 'interruptor';
+    const chk = document.createElement('input'); chk.type = 'checkbox'; chk.checked = esSi(inicial);
+    const pista = document.createElement('span'); pista.className = 'pista';
+    const txt = document.createElement('span'); txt.className = 'estado-sw';
+    const pintar = () => { txt.textContent = chk.checked ? 'Activado' : 'Desactivado'; };
+    pintar();
+    sw.append(chk, pista, txt); cab.appendChild(sw);
+    inicial = chk.checked ? 'si' : 'no';
+    leer = () => (chk.checked ? 'si' : 'no');
+    chk.addEventListener('change', () => { pintar(); revisar(); });
+    card.appendChild(cab);
+  } else {
+    card.appendChild(cab);
+  }
+  const ayuda = document.createElement('div'); ayuda.className = 'cfg-ayuda'; ayuda.textContent = it.etiqueta; card.appendChild(ayuda);
+  let campo = null;
+  if (inf.tipo !== 'si_no') {
+    campo = document.createElement(inf.tipo === 'texto' ? 'textarea' : 'input');
+    if (inf.tipo === 'numero') { campo.type = 'number'; campo.min = '0'; campo.style.maxWidth = '180px'; }
+    else if (inf.tipo === 'linea') campo.type = 'text';
+    campo.value = inicial; campo.className = 'cfg-campo';
+    const ajustar = () => { if (campo.tagName === 'TEXTAREA') { campo.style.height = 'auto'; campo.style.height = Math.min(260, Math.max(70, campo.scrollHeight + 2)) + 'px'; } };
+    campo.addEventListener('input', () => { ajustar(); revisar(); });
+    card.appendChild(campo);
+    setTimeout(ajustar, 0);
+    leer = () => campo.value;
+  }
+  const fila = document.createElement('div'); fila.className = 'guardar-fila';
+  const aviso = document.createElement('span'); aviso.className = 'aviso-sucio'; aviso.textContent = 'Cambios sin guardar';
+  const btn = document.createElement('button'); btn.className = 'chico'; btn.textContent = 'Guardar';
+  fila.append(aviso, btn); card.appendChild(fila);
+  function revisar() { card.classList.toggle('sucio', leer() !== inicial); marcarPuntos(); }
+  btn.onclick = async () => {
+    const ok = await guardarConfiguracion(it.clave, leer(), btn);
+    if (ok) { inicial = leer(); it.valor = inicial; revisar(); }
+  };
+  return card;
 }
 
 async function guardarConfiguracion(clave, valor, boton) {
   const original = boton.textContent;
-  boton.disabled = true;
-  boton.textContent = 'Guardando...';
+  let ok = false;
+  boton.disabled = true; boton.textContent = 'Guardando...';
   try {
     const resp = await fetch(`${urlBaseGuardada}/editor/configuracion/${encodeURIComponent(clave)}`, {
       method: 'PUT',
@@ -563,50 +833,89 @@ async function guardarConfiguracion(clave, valor, boton) {
       body: JSON.stringify({ valor }),
     });
     if (!resp.ok) throw new Error('fallo');
-    boton.textContent = '✅ Guardado';
+    boton.textContent = '✅ Guardado'; ok = true;
   } catch (e) {
     boton.textContent = '⚠️ Error, reintenta';
   } finally {
     setTimeout(() => { boton.textContent = original; boton.disabled = false; }, 1500);
   }
+  return ok;
 }
 
-async function cargarNodos() {
-  const cont = document.getElementById('contenido');
-  cont.innerHTML = '<div id="vacio">Cargando textos...</div>';
-  try {
-    const resp = await fetch(`${urlBaseGuardada}/editor/nodos`, {
-      headers: { 'Authorization': `Bearer ${tokenGuardado}` },
+// ---------------------------------------------------------------- vista de menús del bot
+function armarVistaNodos(gid) {
+  const cont = document.createElement('div'); cont.className = 'vista';
+  const lista = nodosDe(gid);
+  const campanas = [...new Set(lista.map((n) => n.campana || ''))];
+  const barra = document.createElement('div'); barra.className = 'barra-vista';
+  barra.innerHTML = `<span class="rd-mini">${lista.length} elemento(s). Toca uno para editarlo.</span>` +
+    (campanas.length > 1 ? `<select class="filtro-campana"><option value="">Todas las campañas</option>${campanas.map((c) => `<option value="${esc(c)}">${esc(c || 'Sin campaña (flujo general)')}</option>`).join('')}</select>` : '') +
+    `<button type="button" class="chico gris" data-todo="abrir">Abrir todos</button><button type="button" class="chico gris" data-todo="cerrar">Cerrar todos</button>`;
+  cont.appendChild(barra);
+  const cuerpo = document.createElement('div'); cont.appendChild(cuerpo);
+  lista.forEach((n) => {
+    const det = document.createElement('details'); det.className = 'nodo-acordeon'; det.dataset.codigo = n.codigo; det.dataset.campana = n.campana || '';
+    const prev = (n.texto || '').replace(/\s+/g, ' ').trim();
+    const nBotones = Array.isArray(n.opciones) ? n.opciones.length : 0;
+    det.innerHTML = `<summary><span class="codigo">${esc(n.codigo)}</span><span class="tipo-badge">${esc(n.tipo)}</span>` +
+      (n.campana ? `<span class="chip-campana">${esc(n.campana)}</span>` : '') +
+      (nBotones ? `<span class="rd-mini">${nBotones} botón(es)</span>` : '') +
+      `<span class="prev">${esc(prev.slice(0, 110))}${prev.length > 110 ? '…' : ''}</span></summary>`;
+    let armado = false;
+    det.addEventListener('toggle', () => {
+      if (det.open && !armado) { armado = true; det.appendChild(renderNodoCard(n)); }
     });
-    if (!resp.ok) throw new Error('fallo');
-    nodos = await resp.json();
-    renderNodos();
-  } catch (e) {
-    cont.innerHTML = '<div id="vacio">No se pudieron cargar los textos. Intenta de nuevo.</div>';
-  }
+    cuerpo.appendChild(det);
+  });
+  if (!lista.length) cuerpo.innerHTML = '<div id="vacio">No hay menús en este flujo.</div>';
+  const filtro = barra.querySelector('.filtro-campana');
+  if (filtro) filtro.onchange = () => cuerpo.querySelectorAll('details').forEach((d) => { d.style.display = !filtro.value || d.dataset.campana === filtro.value ? '' : 'none'; });
+  barra.querySelectorAll('[data-todo]').forEach((b) => {
+    b.onclick = () => cuerpo.querySelectorAll('details').forEach((d) => { if (d.style.display !== 'none') d.open = b.dataset.todo === 'abrir'; });
+  });
+  return cont;
 }
 
-function renderNodos() {
-  const cont = document.getElementById('contenido');
-  cont.innerHTML = '';
-  if (nodos.length === 0) {
-    cont.innerHTML = '<div id="vacio">No hay textos configurados todavía.</div>';
-    return;
-  }
-
-  let campanaActual = undefined;
-  nodos.forEach(n => {
-    const campana = n.campana || 'Sin campaña (flujo general)';
-    if (campana !== campanaActual) {
-      campanaActual = campana;
-      const header = document.createElement('div');
-      header.className = 'campana-header';
-      header.textContent = campana;
-      cont.appendChild(header);
+// ---------------------------------------------------------------- búsqueda
+let tBusqueda = null;
+function buscar() {
+  const q = norm($('buscador').value.trim());
+  if (!q) { $('resultadosBusqueda').style.display = 'none'; $('vistas').style.display = ''; if (vistaActual) irA(vistaActual); return; }
+  const res = [];
+  configItems.forEach((it) => {
+    const inf = infoItem(it);
+    if ([inf.titulo, it.etiqueta, it.clave, it.valor].some((t) => norm(t).includes(q)))
+      res.push({ vista: inf.seccion, clave: it.clave, icono: (SECCIONES.find((s) => s.id === inf.seccion) || {}).icono || '⚙️', titulo: inf.titulo, donde: (SECCIONES.find((s) => s.id === inf.seccion) || {}).nombre, texto: it.valor || '' });
+  });
+  nodos.forEach((n) => {
+    if ([n.codigo, n.texto, n.campana].some((t) => norm(t).includes(q))) {
+      const g = GRUPOS_NODOS.find((x) => x.id === grupoDeNodo(n.codigo));
+      res.push({ vista: g.id, clave: n.codigo, icono: g.icono, titulo: n.codigo, donde: g.nombre, texto: n.texto || '' });
     }
-    cont.appendChild(renderNodoCard(n));
+  });
+  $('vistas').style.display = 'none'; $('nuevoMenuWrap').style.display = 'none';
+  $('tituloVista').textContent = 'Resultados de la búsqueda'; $('descVista').textContent = `${res.length} resultado(s) para «${$('buscador').value.trim()}»`;
+  const caja = $('resultadosBusqueda'); caja.style.display = '';
+  caja.innerHTML = res.length ? '' : '<div id="vacio">No encontré nada con ese texto. Prueba con otra palabra.</div>';
+  res.slice(0, 60).forEach((r) => {
+    const a = document.createElement('a'); a.href = '#'; a.className = 'resultado';
+    a.innerHTML = `<span class="ico">${r.icono}</span><span style="min-width:0"><b>${esc(r.titulo)}</b> <span class="rd-mini">en ${esc(r.donde)}</span><span class="prev">${esc(r.texto.replace(/\s+/g, ' ').slice(0, 140))}</span></span>`;
+    a.onclick = (e) => { e.preventDefault(); irA(r.vista, r.clave); };
+    caja.appendChild(a);
   });
 }
+
+function limpiarEditor() {
+  Object.keys(vistas).forEach((k) => vistas[k].remove());
+  vistas = {}; vistaActual = null; configItems = []; nodos = [];
+  $('navEditor').innerHTML = ''; $('buscador').value = '';
+  $('resultadosBusqueda').style.display = 'none'; $('vistas').style.display = ''; $('vistaInicial').style.display = '';
+  $('nuevoMenuWrap').style.display = 'none';
+  $('tituloVista').textContent = 'Contenido del bot'; $('descVista').textContent = 'Los cambios se publican a Sofi al guardar';
+}
+
+
+$('buscador').addEventListener('input', () => { clearTimeout(tBusqueda); tBusqueda = setTimeout(buscar, 150); });
 
 function renderNodoCard(n) {
   const card = document.createElement('div');
@@ -928,6 +1237,8 @@ async function guardarNodo(codigo, cambios, boton) {
     });
     if (!resp.ok) throw new Error('fallo');
     boton.textContent = '✅ Guardado';
+    const nn = nodos.find(x => x.codigo === codigo);   // mantiene en memoria lo guardado, para que al cambiar de tema no reaparezca lo viejo
+    if (nn) Object.assign(nn, cambios);
   } catch (e) {
     boton.textContent = '⚠️ Error, reintenta';
   } finally {

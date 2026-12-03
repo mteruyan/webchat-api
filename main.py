@@ -69,6 +69,7 @@ import seguimiento
 import avisos_cliente
 import planes
 import siniestralidad
+import reembolso_doc
 
 LIMA_TZ = timezone(timedelta(hours=-5))
 
@@ -585,8 +586,9 @@ _HEADERS_CONSOLA = {
 # su pantalla (asesor.html / supervisor.html), muestra "Hay una versión nueva · Actualizar".
 # ---------------------------------------------------------------------------
 VERSION_SERVIDOR = os.environ.get("K_REVISION") or f"local-{int(time.time())}"
-_ARCHIVOS_PANTALLA = {"asesor": ("static/asesor.html", "static/formatos_menu.js"),
-                      "supervisor": ("static/supervisor.html", "static/supervisor_resumen.js", "static/formatos_menu.js")}
+_ARCHIVOS_PANTALLA = {"asesor": ("static/asesor.html", "static/formatos_menu.js", "static/reembolsos_doc.js"),
+                      "supervisor": ("static/supervisor.html", "static/supervisor_resumen.js", "static/formatos_menu.js",
+                                     "static/reembolsos_doc.js")}
 _hash_pantallas: dict = {}
 
 
@@ -625,6 +627,12 @@ def supervisor_resumen_js():
 def formatos_menu_js():
     """Menú «Formatos» (envío por correo y búsqueda de firmados) de las consolas de asesor y supervisor."""
     return FileResponse("static/formatos_menu.js", media_type="application/javascript", headers=_HEADERS_CONSOLA)
+
+
+@app.get("/static/reembolsos_doc.js")
+def reembolsos_doc_js():
+    """Módulo «Documentación de reembolsos» (asesores, supervisores y médicos auditores). Lo carga formatos_menu.js."""
+    return FileResponse("static/reembolsos_doc.js", media_type="application/javascript", headers=_HEADERS_CONSOLA)
 
 
 @app.get("/supervisor")
@@ -8524,6 +8532,74 @@ async def formatos_firmados(q: str = "", authorization: str | None = Header(None
     """Formatos firmados de un cliente, por correo, celular o documento (búsqueda exacta)."""
     await asyncio.to_thread(_verificar_staff, authorization)
     return await asyncio.to_thread(siniestralidad.buscar_firmados, q)
+
+
+# ---- Módulo «Documentación de reembolsos» (reembolso_doc.py): archivos del cliente + auditoría médica ----
+def _respuesta_doc(r: dict):
+    """Los errores de reembolso_doc llevan su propio código HTTP."""
+    if r.get("ok"):
+        return r
+    return JSONResponse(status_code=int(r.get("status") or 400), content={"ok": False, "motivo": r.get("motivo", "")})
+
+
+@app.get("/reembolsos/lista")
+async def reembolsos_lista(estado: str = "", q: str = "", desde: str = "", hasta: str = "",
+                           authorization: str | None = Header(None)):
+    asesor_id = await asyncio.to_thread(_verificar_staff, authorization)
+    return _respuesta_doc(await asyncio.to_thread(reembolso_doc.listar, asesor_id, estado, q, desde, hasta))
+
+
+@app.get("/ia/uso")
+async def ia_uso(dias: int = 7, authorization: str | None = Header(None)):
+    """Tokens y costo estimado de la IA (Vertex AI) por tarea y modelo. Solo supervisor."""
+    await asyncio.to_thread(_verificar_supervisor, authorization)
+    return await asyncio.to_thread(planes.resumen_uso, dias)
+
+
+@app.get("/reembolsos/auditores")
+async def reembolsos_auditores(authorization: str | None = Header(None)):
+    await asyncio.to_thread(_verificar_supervisor, authorization)
+    return _respuesta_doc(await asyncio.to_thread(reembolso_doc.listar_auditores))
+
+
+@app.post("/reembolsos/auditores")
+async def reembolsos_marcar_auditor(request: Request, authorization: str | None = Header(None)):
+    await asyncio.to_thread(_verificar_supervisor, authorization)
+    try:
+        datos = await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Solicitud inválida")
+    datos = datos if isinstance(datos, dict) else {}
+    return _respuesta_doc(await asyncio.to_thread(reembolso_doc.marcar_auditor, datos.get("asesor_id"),
+                                                  bool(datos.get("auditor"))))
+
+
+@app.get("/reembolsos/{sid:int}")
+async def reembolsos_detalle(sid: int, q: str = "", authorization: str | None = Header(None)):
+    asesor_id = await asyncio.to_thread(_verificar_staff, authorization)
+    return _respuesta_doc(await asyncio.to_thread(reembolso_doc.detalle, asesor_id, sid, q))
+
+
+@app.post("/reembolsos/{sid:int}/auditoria")
+async def reembolsos_auditoria(sid: int, request: Request, authorization: str | None = Header(None)):
+    asesor_id = await asyncio.to_thread(_verificar_staff, authorization)
+    try:
+        datos = await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Solicitud inválida")
+    return _respuesta_doc(await asyncio.to_thread(reembolso_doc.accion, asesor_id, sid, datos))
+
+
+@app.get("/reembolsos/{sid:int}/archivo")
+def reembolsos_archivo(sid: int, archivo: str, token: str | None = None, q: str = ""):
+    """Abre un archivo del reembolso (se llama desde un <a> o <img>, por eso el token de 5 min va en la URL, igual que
+    /archivo-receta). A diferencia de /archivo-receta, aquí se comprueba que la cuenta pueda ver ESE reembolso y se
+    registra el acceso."""
+    asesor_id = _verificar_staff_por_query(token)
+    r = reembolso_doc.ruta_archivo(asesor_id, sid, archivo, q)
+    if not r.get("ok"):
+        raise HTTPException(status_code=int(r.get("status") or 404), detail=r.get("motivo") or "No disponible")
+    return RedirectResponse(_generar_url_firmada(r["ruta"], minutos=10), headers={"Cache-Control": "no-store"})
 
 
 @app.get("/dashboard/rendimiento")

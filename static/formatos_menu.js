@@ -240,10 +240,47 @@
     setTimeout(function () { $('ffTexto').focus(); }, 50);
   }
 
+  // ---------------------------------------------------------------- Documentación de reembolsos
+  // Módulo aparte (reembolsos_doc.js, se descarga al abrirlo por primera vez): botón junto a «Formatos firmados»
+  // y su enlace en la barra lateral. No hace falta tocar asesor.html ni supervisor.html.
+  var modulosDoc = null;
+  function abrirDocumentacion() {
+    if (window.abrirReembolsosDoc) { window.abrirReembolsosDoc(); return; }
+    if (modulosDoc) return;
+    modulosDoc = document.createElement('script');
+    modulosDoc.src = '/static/reembolsos_doc.js';
+    modulosDoc.onload = function () { modulosDoc = null; if (window.abrirReembolsosDoc) window.abrirReembolsosDoc(); };
+    modulosDoc.onerror = function () { modulosDoc = null; alert('No se pudo cargar el módulo de reembolsos. Actualiza la página e intenta de nuevo.'); };
+    document.head.appendChild(modulosDoc);
+  }
+
+  function agregarBotonDocumentacion(b2) {
+    if (!b2 || $('btnReembolsosDoc')) return;
+    var estilo = document.createElement('style');
+    estilo.textContent = 'body.sofi #barraConectado #btnReembolsosDoc { display: none !important; }';
+    document.head.appendChild(estilo);
+    var b = document.createElement('button');
+    b.className = b2.className; b.id = 'btnReembolsosDoc'; b.type = 'button';
+    b.title = 'Ver la documentación que el cliente subió en sus reembolsos y la auditoría médica';
+    b.textContent = '📎 Reembolsos';
+    b.onclick = abrirDocumentacion;
+    b2.parentNode.insertBefore(b, b2.nextSibling);
+    var enlace = document.querySelector('.sofi-nav [data-click="btnFormatosBuscar"]');
+    if (enlace) {
+      var n = enlace.cloneNode(true);
+      n.removeAttribute('data-click');          // las consolas enlazan [data-click] por su cuenta: este lleva su propio click
+      var rotulo = n.querySelector('span');
+      if (rotulo) rotulo.textContent = 'Reembolsos (documentación)';
+      n.addEventListener('click', function (e) { e.preventDefault(); abrirDocumentacion(); });
+      enlace.parentNode.insertBefore(n, enlace.nextSibling);
+    }
+  }
+
   function iniciar() {
     var b1 = $('btnFormatosEnviar'), b2 = $('btnFormatosBuscar');
     if (b1) b1.onclick = abrirEnvio;
     if (b2) b2.onclick = abrirBusqueda;
+    agregarBotonDocumentacion(b2);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
 })();

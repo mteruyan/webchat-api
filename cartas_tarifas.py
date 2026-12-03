@@ -164,7 +164,7 @@ def _transcribir(ruta: str) -> tuple[str, int | None]:
         respuesta, _modelo = planes._generar(
             [types.Content(role="user", parts=[types.Part.from_bytes(data=pdf, mime_type="application/pdf"),
                                                 types.Part.from_text(text=_PROMPT_TRANSCRIPCION)])],
-            paciencia=30, temperature=0, max_output_tokens=16384)
+            paciencia=30, tarea="transcripcion_tarifa", temperature=0, max_output_tokens=16384)
         texto = (respuesta.text or "").strip()
         uso = getattr(respuesta, "usage_metadata", None)
         tokens = getattr(uso, "total_token_count", None) if uso is not None else None
@@ -347,7 +347,7 @@ def responder(conversacion_id: int, documento: str, anio: int, pregunta: str) ->
     texto, t_in, t_cache, t_out = "", None, None, None
     for intento in (1, 2):
         try:
-            respuesta, _modelo = planes._generar(contenidos, paciencia=4, system_instruction=instruccion,
+            respuesta, _modelo = planes._generar(contenidos, paciencia=4, tarea="consulta_tarifa", system_instruction=instruccion,
                                                  temperature=0.2, max_output_tokens=8192)
             texto = (respuesta.text or "").strip()
             uso = getattr(respuesta, "usage_metadata", None)
