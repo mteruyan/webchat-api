@@ -92,6 +92,31 @@ button:disabled { background: #B7C6CC; cursor: not-allowed; }
 .foto-caja.lista .icono, .foto-caja.lista .ayuda { display: none; }
 .foto-caja .ayuda { font-size: 13px; color: var(--gray); margin-bottom: 10px; }
 .foto-caja input[type="file"] { display: none; }
+.foto-caja .botones-foto { display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; }
+/* Cámara a pantalla completa: misma que la del webchat (widget). La vista se ve COMPLETA (object-fit: contain). */
+.camara-overlay { position: fixed; inset: 0; background: #000; z-index: 1000000; overflow: hidden; font-family: inherit; color: white; touch-action: none; user-select: none; -webkit-user-select: none; }
+.camara-overlay .cam-vista { position: absolute; inset: 0; }
+.camara-overlay .cam-vista video, .camara-overlay .cam-vista .cam-revision { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: #000; }
+.camara-overlay.espejo .cam-vista video { transform: scaleX(-1); }
+.camara-overlay .cam-destello { position: absolute; inset: 0; background: white; opacity: 0; pointer-events: none; transition: opacity .25s ease-out; }
+.camara-overlay .cam-destello.activo { opacity: .85; transition: none; }
+.camara-overlay .cam-arriba { position: absolute; top: 0; left: 0; right: 0; display: flex; justify-content: space-between; align-items: center; padding: max(14px, env(safe-area-inset-top)) 16px 28px; background: linear-gradient(rgba(0,0,0,.55), transparent); }
+.camara-overlay .cam-abajo { position: absolute; left: 0; right: 0; bottom: 0; display: flex; justify-content: space-around; align-items: center; padding: 34px 20px max(22px, env(safe-area-inset-bottom)); background: linear-gradient(transparent, rgba(0,0,0,.6)); }
+.camara-overlay .cam-btn { width: 48px; height: 48px; min-height: 48px; border-radius: 50%; border: none; background: rgba(0,0,0,.4); color: white; font-size: 22px; line-height: 1; cursor: pointer; display: inline-flex; align-items: center; justify-content: center; font-family: inherit; padding: 0; }
+.camara-overlay .cam-btn:hover { background: rgba(255,255,255,.2); }
+.camara-overlay .cam-btn.encendido { background: #FFD54F; color: #000; }
+.camara-overlay .cam-btn.oculto { visibility: hidden; }
+.camara-overlay .cam-disparo { width: 76px; height: 76px; min-height: 76px; border-radius: 50%; border: 5px solid white; background: rgba(255,255,255,.25); cursor: pointer; padding: 0; position: relative; transition: transform .1s; }
+.camara-overlay .cam-disparo::after { content: ""; position: absolute; inset: 5px; border-radius: 50%; background: white; }
+.camara-overlay .cam-disparo:active { transform: scale(.92); }
+.camara-overlay .cam-disparo:disabled { opacity: .5; cursor: default; }
+.camara-overlay .cam-zoom { position: absolute; left: 50%; bottom: calc(max(22px, env(safe-area-inset-bottom)) + 108px); transform: translateX(-50%); background: rgba(0,0,0,.5); border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 600; display: none; }
+.camara-overlay .cam-zoom.visible { display: block; }
+.camara-overlay .cam-revision-botones { justify-content: space-between; gap: 12px; }
+.camara-overlay .cam-revision-botones button { flex: 1; max-width: 200px; padding: 14px; border-radius: 999px; border: none; font-size: 15px; font-weight: 600; cursor: pointer; font-family: inherit; }
+.camara-overlay .cam-repetir { background: rgba(255,255,255,.18); color: white; }
+.camara-overlay .cam-enviar { background: #2FB88B; color: white; }
+.camara-overlay .cam-oculto { display: none !important; }
 .consejos { font-size: 12.5px; color: var(--gray); margin: 10px 0 0; padding-left: 18px; line-height: 1.6; }
 
 /* Paso 2: dependientes */
@@ -199,26 +224,18 @@ details.reglas li { margin-bottom: 6px; }
   <div class="pantalla" id="pasoDoc">
     <div class="card">
       <h2><span class="num"></span>Foto de tu documento de identidad</h2>
-      <div class="subtitulo">Sube una foto de tu DNI (o carné de extranjería). La usamos para completar tus datos y se adjunta a tu documento firmado.</div>
+      <div class="subtitulo">Sube una foto de la parte de adelante de tu DNI (o carné de extranjería): toma la foto con la cámara o elige un archivo. La usamos para completar tus datos y se adjunta a tu documento firmado.</div>
 
-      <label>Parte de adelante (obligatoria)</label>
       <div class="foto-caja" id="cajaAnverso">
         <img id="imgAnverso" alt="Foto de la parte de adelante del documento">
         <div class="icono">🪪</div>
         <div class="ayuda">Donde está tu foto y tu número de documento.</div>
-        <button type="button" class="btn-chico" id="btnAnverso">📷 Tomar o elegir foto</button>
+        <div class="botones-foto">
+          <button type="button" class="btn-chico" id="btnCamaraAnverso">📷 Usar la cámara</button>
+          <button type="button" class="btn-chico btn-secundario" id="btnAnverso">🖼️ Elegir archivo</button>
+        </div>
         <input type="file" id="fileAnverso" accept="image/*">
         <div class="estado" id="estadoAnverso"></div>
-      </div>
-
-      <label>Parte de atrás (opcional)</label>
-      <div class="foto-caja" id="cajaReverso">
-        <img id="imgReverso" alt="Foto de la parte de atrás del documento">
-        <div class="icono">🔄</div>
-        <div class="ayuda">Si quieres, agrega también la parte de atrás.</div>
-        <button type="button" class="btn-chico btn-secundario" id="btnReverso">📷 Tomar o elegir foto</button>
-        <input type="file" id="fileReverso" accept="image/*">
-        <div class="estado" id="estadoReverso"></div>
       </div>
 
       <ul class="consejos">
@@ -362,20 +379,9 @@ details.reglas li { margin-bottom: 6px; }
   <!-- ═══════════ REEMBOLSO: FORMA DE PAGO ═══════════ -->
   <div class="pantalla" id="pasoPago">
     <div class="card">
-      <h2><span class="num"></span>Forma de pago</h2>
-      <div class="subtitulo">¿Cómo quieres recibir tu reembolso?</div>
-      <label>¿Ya registraste tu cuenta bancaria en Sanitas?</label>
-      <div class="opciones">
-        <label class="opcion"><input type="radio" name="reRegistrada" value="si"> Sí, usar esa cuenta</label>
-        <label class="opcion"><input type="radio" name="reRegistrada" value="no"> No</label>
-      </div>
-      <div id="reBloqueForma" style="display:none">
-        <label>Forma de pago</label>
-        <div class="opciones">
-          <label class="opcion"><input type="radio" name="reForma" value="ABONO"> Abono en cuenta</label>
-          <label class="opcion"><input type="radio" name="reForma" value="CHEQUE"> Cheque</label>
-        </div>
-        <div class="nota" id="reNotaCheque" style="display:none">El cheque se recoge en nuestras oficinas (solo martes y jueves desde las 3:00 p. m.). Aun así, la cuenta y el CCI son obligatorios.</div>
+      <h2><span class="num"></span>Cuenta para tu reembolso</h2>
+      <div class="subtitulo">Ingresa la cuenta donde quieres recibir tu reembolso. El pago es por abono en cuenta y no tiene ninguna comisión.</div>
+      <div id="reBloqueForma">
         <div id="reBloqueAbono">
           <label for="reBanco">Banco</label>
           <select id="reBanco"><option value="">Elige tu banco…</option><option value="BCP">Banco de Crédito BCP</option><option value="BBVA">BBVA Continental</option><option value="INTERBANK">Interbank</option><option value="SCOTIABANK">Scotiabank</option><option value="OTRO">Otro</option></select>
@@ -617,8 +623,8 @@ details.reglas li { margin-bottom: 6px; }
     $('inCorreo').value = info.correo || '';
     $('reCorreo').value = info.correo || '';
     $('reTitNumero').value = info.n_documento || '';
+    inicial = { inNombre: info.nombre || '', inNumero: info.n_documento || '', reTitNumero: info.n_documento || '' };
     if (info.dni_anverso) marcarSubido('anverso', null, 'Ya subiste esta foto. Puedes cambiarla si quieres.');
-    if (info.dni_reverso) marcarSubido('reverso', null, 'Ya subiste esta foto.');
     if (info.ocr) aplicarOcr(info.ocr, false);
     adjuntos = info.adjuntos || [];
     $('pantallaCargando').style.display = 'none';
@@ -635,7 +641,8 @@ details.reglas li { margin-bottom: 6px; }
     subido[lado] = true;
     $('caja' + L).classList.add('lista');
     if (url) $('img' + L).src = url;
-    $('btn' + L).textContent = '🔁 Cambiar foto';
+    $('btnCamaraAnverso').textContent = '📷 Volver a tomar';
+    $('btnAnverso').textContent = '🖼️ Elegir otro archivo';
     $('estado' + L).textContent = texto || '✓ Foto guardada';
     actualizarBoton();
   }
@@ -675,23 +682,25 @@ details.reglas li { margin-bottom: 6px; }
   }
 
   var lecturaId = 0;
-  function subir(lado, archivo) {
+  function botonesFoto(bloqueados) { $('btnAnverso').disabled = bloqueados; $('btnCamaraAnverso').disabled = bloqueados; }
+  // `original`: la foto de la cámara se sube tal cual (misma calidad que el webchat); las de archivo se reducen si pesan mucho.
+  function subir(lado, archivo, original) {
     var L = lado === 'anverso' ? 'Anverso' : 'Reverso';
     if (!archivo) return;
     mensaje('');
     subiendo[lado] = true;
     actualizarBoton();
-    $('btn' + L).disabled = true;
+    botonesFoto(true);
     $('estado' + L).innerHTML = '<span class="girar" style="width:16px;height:16px;border-width:2px"></span>&nbsp; Subiendo la foto…';
     var vista = URL.createObjectURL(archivo);
-    comprimir(archivo).then(function (blob) {
+    (original ? Promise.resolve(archivo) : comprimir(archivo)).then(function (blob) {
       var fd = new FormData();
       fd.append('lado', lado);
       fd.append('file', blob, (archivo.name || 'documento').replace(/\.[^.]*$/, '') + (blob.type === 'image/jpeg' ? '.jpg' : ''));
       return fetchLimite(base + '/documento', { method: 'POST', body: fd }, 120);
     }).then(function (x) {
       subiendo[lado] = false;
-      $('btn' + L).disabled = false;
+      botonesFoto(false);
       if (x.r.status === 404 || x.r.status === 409 || x.r.status === 410) { noDisponible(x.d); return; }
       if (!x.r.ok || !x.d.ok) {
         $('estado' + L).textContent = '';
@@ -703,7 +712,7 @@ details.reglas li { margin-bottom: 6px; }
       if (lado === 'anverso') leerDocumento();
     }).catch(function (e) {
       subiendo[lado] = false;
-      $('btn' + L).disabled = false;
+      botonesFoto(false);
       $('estado' + L).textContent = '';
       mensaje(e && e.name === 'AbortError'
         ? 'La foto está tardando demasiado en subir. Revisa tu señal o conéctate a WiFi e intenta de nuevo.'
@@ -739,35 +748,230 @@ details.reglas li { margin-bottom: 6px; }
     });
   }
 
+  // Valores que puso el asesor al crear el enlace: si el cliente no los cambió, lo leído del documento los reemplaza.
+  var inicial = {};
+  var ocrActual = null;
+  // Pasa al formulario TODO lo que se leyó del documento (aunque el asesor solo haya escrito un nombre y apellido).
+  //   forzar = true  → lectura recién hecha: lo leído reemplaza lo que haya.
+  //   forzar = false → se reabrió el enlace: solo se llenan los vacíos y lo que sigue igual a lo del asesor.
   function aplicarOcr(ocr, forzar) {
-    if (!ocr) return;
-    var esDoc = ocr.es_documento !== false;
-    if (ocr.nombre && (forzar || !$('inNombre').value)) $('inNombre').value = ocr.nombre;
-    if (ocr.numero && (forzar || !$('inNumero').value) && esDoc) {
-      $('inNumero').value = ocr.numero;
-      if (ocr.tipo && $('inTipo').querySelector('option[value="' + ocr.tipo + '"]')) $('inTipo').value = ocr.tipo;
+    if (!ocr || ocr.es_documento === false) return;
+    ocrActual = ocr;
+    function poner(id, valor) {
+      var el = $(id);
+      if (!el || valor === undefined || valor === null || valor === '') return;
+      var actual = String(el.value || '').trim();
+      if (forzar || !actual || actual === (inicial[id] || '')) el.value = valor;
     }
-    // Reembolso: titular con apellidos y nombres por separado
-    if (ocr.apellidos && (forzar || !$('reTitPaterno').value)) {
-      var ap = ocr.apellidos.split(' ');
-      $('reTitPaterno').value = ap[0] || '';
-      $('reTitMaterno').value = ap.slice(1).join(' ');
+    function ponerTipo(id, tipo) {
+      var el = $(id);
+      if (el && tipo && el.querySelector('option[value="' + tipo + '"]')) el.value = tipo;
     }
-    if (ocr.nombres && (forzar || !$('reTitNombres').value)) $('reTitNombres').value = ocr.nombres;
-    if (ocr.numero && esDoc && (forzar || !$('reTitNumero').value)) {
-      $('reTitNumero').value = ocr.numero;
-      if (ocr.tipo) $('reTitTipo').value = ocr.tipo;
-    }
+    poner('inNombre', ocr.nombre);
+    if (ocr.numero) { poner('inNumero', ocr.numero); ponerTipo('inTipo', ocr.tipo); }
+    // Reembolso: titular con apellidos, nombres, documento y edad
+    var ap = (ocr.apellidos || '').split(' ');
+    poner('reTitPaterno', ocr.apellido_paterno || ap[0] || '');
+    poner('reTitMaterno', ocr.apellido_materno || ap.slice(1).join(' '));
+    poner('reTitNombres', ocr.nombres);
+    if (ocr.numero) { poner('reTitNumero', ocr.numero); ponerTipo('reTitTipo', ocr.tipo); }
+    if (typeof ocr.edad === 'number') poner('reTitEdad', String(ocr.edad));
+    // Declaración jurada de latencia: domicilio, si aparece en el documento
+    poner('latDomicilio', ocr.domicilio);
+    aplicarSexoTitular();
+  }
+  // El sexo del documento es el del titular: solo se marca si el paciente es el propio titular.
+  function aplicarSexoTitular() {
+    if (!ocrActual || !ocrActual.sexo || !$('reEsTitular') || !$('reEsTitular').checked) return;
+    if (document.querySelector('input[name="reSexo"]:checked')) return;
+    var r = document.querySelector('input[name="reSexo"][value="' + ocrActual.sexo + '"]');
+    if (r) r.checked = true;
   }
 
-  ['Anverso', 'Reverso'].forEach(function (L) {
-    $('btn' + L).onclick = function () { $('file' + L).click(); };
-    $('file' + L).onchange = function (e) {
-      var f = e.target.files && e.target.files[0];
-      e.target.value = '';
-      if (f) subir(L.toLowerCase(), f);
-    };
-  });
+  // ---------- Cámara (misma que la del webchat: máxima resolución, captura instantánea, zoom y luz) ----------
+  function abrirCamara(alTomar) {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      mensaje('Este navegador no permite usar la cámara aquí. Elige un archivo.', 'aviso');
+      return;
+    }
+    var overlay = document.createElement('div');
+    overlay.className = 'camara-overlay';
+    overlay.innerHTML =
+      '<div class="cam-vista"><video autoplay playsinline muted></video><canvas class="cam-revision cam-oculto" aria-label="Foto tomada"></canvas></div>' +
+      '<div class="cam-destello"></div>' +
+      '<div class="cam-arriba"><button type="button" class="cam-btn cam-cerrar" title="Cerrar (Esc)" aria-label="Cerrar cámara">✕</button>' +
+      '<button type="button" class="cam-btn cam-luz oculto" title="Luz" aria-label="Encender o apagar la luz">⚡</button></div>' +
+      '<div class="cam-zoom">1.0x</div>' +
+      '<div class="cam-abajo cam-controles">' +
+      '<button type="button" class="cam-btn cam-galeria" title="Elegir un archivo" aria-label="Elegir un archivo">🖼️</button>' +
+      '<button type="button" class="cam-disparo" title="Tomar foto (Espacio)" aria-label="Tomar foto"></button>' +
+      '<button type="button" class="cam-btn cam-girar oculto" title="Cambiar de cámara" aria-label="Cambiar de cámara">🔄</button></div>' +
+      '<div class="cam-abajo cam-revision-botones cam-oculto"><button type="button" class="cam-repetir">↺ Repetir</button>' +
+      '<button type="button" class="cam-enviar">Usar esta foto ➤</button></div>';
+    document.body.appendChild(overlay);
+    var q = function (sel) { return overlay.querySelector(sel); };
+    var video = q('video'), canvas = q('.cam-revision'), btnDisparo = q('.cam-disparo'), btnLuz = q('.cam-luz'),
+        btnGirar = q('.cam-girar'), zoomEl = q('.cam-zoom');
+    var esMovil = /Android|iPhone|iPad|iPod|Mobi/i.test(navigator.userAgent);
+    var stream = null, track = null, facing = 'environment', luzEncendida = false, zoomCap = null, zoomActual = 1;
+    var enRevision = false, fotoPromesa = null, cerrada = false;
+
+    function iniciarStream(modo) {
+      if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+      stream = null; track = null;
+      // Sin restricciones el navegador entrega 640x480: se pide la máxima resolución (ideal 4K) que la cámara permita.
+      return navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: modo }, width: { ideal: 4096 }, height: { ideal: 2160 } } })
+        .catch(function () { return navigator.mediaDevices.getUserMedia({ video: true }); })
+        .then(function (nuevo) {
+          if (cerrada) { nuevo.getTracks().forEach(function (t) { t.stop(); }); return; }
+          stream = nuevo;
+          track = stream.getVideoTracks()[0] || null;
+          video.srcObject = stream;
+          var ajustes = (track && track.getSettings) ? track.getSettings() : {};
+          var frontal = ajustes.facingMode ? ajustes.facingMode === 'user' : (modo === 'user' || !esMovil);
+          overlay.classList.toggle('espejo', frontal);
+          var caps = (track && track.getCapabilities) ? track.getCapabilities() : {};
+          luzEncendida = false;
+          btnLuz.classList.remove('encendido');
+          btnLuz.classList.toggle('oculto', !caps.torch);
+          zoomCap = (caps.zoom && caps.zoom.max > caps.zoom.min) ? caps.zoom : null;
+          zoomActual = zoomCap ? (ajustes.zoom || zoomCap.min) : 1;
+          zoomEl.classList.remove('visible');
+        });
+    }
+    function cerrarCamara() {
+      cerrada = true;
+      if (stream) stream.getTracks().forEach(function (t) { t.stop(); });
+      fotoPromesa = null;
+      document.removeEventListener('keydown', teclas, true);
+      overlay.remove();
+    }
+    function modoCamara() {
+      enRevision = false; fotoPromesa = null;
+      canvas.classList.add('cam-oculto'); video.classList.remove('cam-oculto');
+      q('.cam-controles').classList.remove('cam-oculto'); q('.cam-revision-botones').classList.add('cam-oculto');
+      q('.cam-enviar').disabled = false; btnDisparo.disabled = false;
+    }
+    var MAX_BYTES_FOTO = 9.5 * 1024 * 1024;   // el servidor acepta hasta 15 MB
+    function codificarJpg() {
+      var calidades = [0.92, 0.85, 0.75], k = 0;
+      function intento() {
+        return new Promise(function (r) { canvas.toBlob(r, 'image/jpeg', calidades[k]); }).then(function (b) {
+          if (b && b.size <= MAX_BYTES_FOTO) return b;
+          return ++k < calidades.length ? intento() : null;
+        });
+      }
+      return intento();
+    }
+    // Captura INSTANTÁNEA: se copia al canvas el cuadro que el video muestra en el instante del toque y se
+    // deja congelado para revisarlo; el JPG se codifica por detrás.
+    function tomarFoto() {
+      if (btnDisparo.disabled || !track || !video.videoWidth) return;
+      btnDisparo.disabled = true;
+      canvas.width = video.videoWidth; canvas.height = video.videoHeight;
+      canvas.getContext('2d').drawImage(video, 0, 0);
+      var d = q('.cam-destello'); d.classList.add('activo'); setTimeout(function () { d.classList.remove('activo'); }, 60);
+      enRevision = true;
+      canvas.classList.remove('cam-oculto'); video.classList.add('cam-oculto');
+      q('.cam-controles').classList.add('cam-oculto'); zoomEl.classList.remove('visible');
+      q('.cam-revision-botones').classList.remove('cam-oculto');
+      fotoPromesa = codificarJpg();
+    }
+    function usarFoto() {
+      if (!enRevision || !fotoPromesa) return;
+      q('.cam-enviar').disabled = true;
+      var promesa = fotoPromesa;
+      promesa.then(function (blob) {
+        if (cerrada || promesa !== fotoPromesa) return;
+        if (!blob) { modoCamara(); mensaje('La foto pesa demasiado. Intenta de nuevo.', 'aviso'); return; }
+        cerrarCamara();
+        alTomar(blob);
+      });
+    }
+    q('.cam-cerrar').addEventListener('click', cerrarCamara);
+    btnDisparo.addEventListener('click', tomarFoto);
+    q('.cam-repetir').addEventListener('click', modoCamara);
+    q('.cam-enviar').addEventListener('click', usarFoto);
+    q('.cam-galeria').addEventListener('click', function () { cerrarCamara(); $('fileAnverso').click(); });
+    btnGirar.addEventListener('click', function () {
+      btnGirar.disabled = true;
+      var anterior = facing;
+      facing = facing === 'environment' ? 'user' : 'environment';
+      iniciarStream(facing).catch(function () { facing = anterior; return iniciarStream(facing).catch(function () {}); })
+        .then(function () { btnGirar.disabled = false; });
+    });
+    btnLuz.addEventListener('click', function () {
+      if (!track) return;
+      track.applyConstraints({ advanced: [{ torch: !luzEncendida }] }).then(function () {
+        luzEncendida = !luzEncendida; btnLuz.classList.toggle('encendido', luzEncendida);
+      }).catch(function () { btnLuz.classList.add('oculto'); });
+    });
+    // Zoom (pellizco en el celular, rueda en la laptop), solo si la cámara lo permite.
+    var ocultarZoomT = null;
+    function aplicarZoom(valor) {
+      if (!zoomCap || !track) return;
+      var v = Math.min(zoomCap.max, Math.max(zoomCap.min, valor));
+      zoomActual = v;
+      zoomEl.textContent = (v / (zoomCap.min || 1)).toFixed(1) + 'x';
+      zoomEl.classList.add('visible');
+      clearTimeout(ocultarZoomT);
+      ocultarZoomT = setTimeout(function () { zoomEl.classList.remove('visible'); }, 1500);
+      track.applyConstraints({ advanced: [{ zoom: v }] }).catch(function () {});
+    }
+    var dedos = {}, nDedos = 0, distIni = 0, zoomIni = 1, vista = q('.cam-vista');
+    function distancia() { var p = Object.keys(dedos).map(function (k) { return dedos[k]; }); return Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y); }
+    vista.addEventListener('pointerdown', function (e) {
+      if (!dedos[e.pointerId]) nDedos++;
+      dedos[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (nDedos === 2) { distIni = distancia(); zoomIni = zoomActual; }
+    });
+    vista.addEventListener('pointermove', function (e) {
+      if (!dedos[e.pointerId]) return;
+      dedos[e.pointerId] = { x: e.clientX, y: e.clientY };
+      if (nDedos === 2 && distIni && !video.classList.contains('cam-oculto')) aplicarZoom(zoomIni * distancia() / distIni);
+    });
+    function finDedo(e) { if (dedos[e.pointerId]) { delete dedos[e.pointerId]; nDedos--; } if (nDedos < 2) distIni = 0; }
+    vista.addEventListener('pointerup', finDedo);
+    vista.addEventListener('pointercancel', finDedo);
+    vista.addEventListener('wheel', function (e) {
+      if (!zoomCap || video.classList.contains('cam-oculto')) return;
+      e.preventDefault();
+      aplicarZoom(zoomActual + (e.deltaY < 0 ? 1 : -1) * Math.max(zoomCap.step || 0.1, (zoomCap.max - zoomCap.min) / 20));
+    }, { passive: false });
+    // Teclado (laptop): Esc cierra o vuelve de la revisión; Espacio/Enter toma la foto o la usa.
+    function teclas(e) {
+      if (e.repeat) return;
+      if (document.activeElement && overlay.contains(document.activeElement)) document.activeElement.blur();
+      if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); if (enRevision) modoCamara(); else cerrarCamara(); }
+      else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); if (enRevision) usarFoto(); else tomarFoto(); }
+    }
+    document.addEventListener('keydown', teclas, true);
+
+    iniciarStream(facing).then(function () {
+      if (cerrada) return;
+      if (navigator.mediaDevices.enumerateDevices) {
+        navigator.mediaDevices.enumerateDevices().then(function (ds) {
+          if (ds.filter(function (d) { return d.kind === 'videoinput'; }).length > 1) btnGirar.classList.remove('oculto');
+        }).catch(function () {});
+      }
+    }).catch(function () {
+      cerrarCamara();
+      mensaje('No pudimos acceder a la cámara. Revisa los permisos del navegador o elige un archivo.', 'aviso');
+    });
+  }
+
+  $('btnCamaraAnverso').onclick = function () {
+    abrirCamara(function (blob) {
+      try { blob.name = 'documento-' + Date.now() + '.jpg'; } catch (e) { /* nada */ }
+      subir('anverso', blob, true);
+    });
+  };
+  $('btnAnverso').onclick = function () { $('fileAnverso').click(); };
+  $('fileAnverso').onchange = function (e) {
+    var f = e.target.files && e.target.files[0];
+    e.target.value = '';
+    if (f) subir('anverso', f);
+  };
 
   // ---------- Paso: datos ----------
   function filaDependiente(n, nombre, doc) {
@@ -826,7 +1030,7 @@ details.reglas li { margin-bottom: 6px; }
   soloDigitosDni($('reTitNumero'), 'reTitTipo');
   soloDigitosDni($('rePacNumero'), 'rePacTipo');
   ['reCuenta', 'reCci'].forEach(function (id) { soloDigitosDni($(id), null, 24); });
-  $('reEsTitular').onchange = function () { $('rePacienteDatos').style.display = this.checked ? 'none' : 'block'; };
+  $('reEsTitular').onchange = function () { $('rePacienteDatos').style.display = this.checked ? 'none' : 'block'; aplicarSexoTitular(); };
 
   // Opciones tipo tarjeta: resalta la elegida
   document.addEventListener('change', function (e) {
@@ -834,9 +1038,7 @@ details.reglas li { margin-bottom: 6px; }
       document.querySelectorAll('input[name="' + e.target.name + '"]').forEach(function (r) {
         r.closest('label').classList.toggle('elegida', r.checked);
       });
-      if (e.target.name === 'reRegistrada') $('reBloqueForma').style.display = e.target.value === 'no' ? 'block' : 'none';
       if (e.target.name === 'reTipoCuenta') notaCuenta();
-      if (e.target.name === 'reForma') $('reNotaCheque').style.display = e.target.value === 'CHEQUE' ? 'block' : 'none';
     }
   });
   $('reBanco').onchange = function () { $('reBancoOtroCaja').style.display = this.value === 'OTRO' ? 'block' : 'none'; notaCuenta(); };
@@ -877,8 +1079,8 @@ details.reglas li { margin-bottom: 6px; }
       pac.parentesco = $('rePacParentesco').value;
       return {
         titular: persona('reTit'), paciente_es_titular: $('reEsTitular').checked, paciente: pac,
-        cuenta_registrada: radio('reRegistrada') === 'si',
-        pago: { forma: radio('reForma'), banco: $('reBanco').value, banco_otro: valor('reBancoOtro'),
+        cuenta_registrada: false,
+        pago: { forma: 'ABONO', banco: $('reBanco').value, banco_otro: valor('reBancoOtro'),
                 tipo_cuenta: radio('reTipoCuenta'), n_cuenta: $('reCuenta').value.replace(/\D/g, ''),
                 cci: $('reCci').value.replace(/\D/g, ''), titular_cuenta: valor('reTitularCuenta'),
                 doc_tipo: $('reDocCuentaTipo').value, doc_numero: $('reDocCuentaNumero').value.trim(),
@@ -988,9 +1190,6 @@ details.reglas li { margin-bottom: 6px; }
   }
   function validarPago() {
     var d = leerDatos(), g = d.pago;
-    if (!radio('reRegistrada')) return 'Indica si ya registraste tu cuenta en Sanitas.';
-    if (d.cuenta_registrada) return '';
-    if (!g.forma) return 'Elige la forma de pago: abono en cuenta o cheque.';
     if (!g.banco) return 'Elige el banco.';
     if (g.banco === 'OTRO' && g.banco_otro.length < 3) return 'Escribe el nombre del banco.';
     if (!g.tipo_cuenta) return 'Elige el tipo de cuenta.';
@@ -1198,7 +1397,9 @@ details.reglas li { margin-bottom: 6px; }
   // Documentos que corresponden a los tipos elegidos (misma regla que reembolso_reglas.documentos_requeridos).
   function requeridos(d) {
     var cirugia = !!(d.hospitalizacion && d.hospitalizacion.cirugia);
-    var vis = d.tipos.indexOf('ODONTOLOGICO') >= 0 ? {} : { medico: { obligatorio: true } };   // en el odontológico la hoja del odontólogo reemplaza a la del médico
+    // La hoja del médico se pide salvo que todos los tipos elegidos traigan su propia hoja o ninguna (odontológico, lentes, plantilla).
+    var conHoja = d.tipos.filter(function (t) { return CAT.sin_hoja_medico.indexOf(t) < 0; }).length > 0;
+    var vis = conHoja ? { medico: { obligatorio: true } } : {};
     d.tipos.forEach(function (t) {
       var lista = t === 'DOBLE_SEGURO' ? (CAT.requisitos_doble[(d.doble_seguro || {}).variante] || []) : (CAT.requisitos[t] || []).slice();
       if (t === 'ODONTOLOGICO') {
@@ -1361,8 +1562,7 @@ details.reglas li { margin-bottom: 6px; }
     if (formato === 'REEMBOLSO') {
       var t = d.titular, p = d.paciente_es_titular ? t : d.paciente, g = d.pago;
       var nom = function (x) { return esc([x.nombres, x.paterno, x.materno].filter(Boolean).join(' ').toUpperCase()); };
-      var pagoTxt = d.cuenta_registrada ? 'Cuenta ya registrada en Sanitas'
-        : (g.forma === 'CHEQUE' ? 'Cheque (recojo en oficinas) · cuenta ' : 'Abono en cuenta ') + (g.tipo_cuenta === 'AHORROS' ? 'de ahorros' : 'corriente') + ' ' +
+      var pagoTxt = 'Abono en cuenta ' + (g.tipo_cuenta === 'AHORROS' ? 'de ahorros' : 'corriente') + ' ' +
             esc(g.banco === 'OTRO' ? g.banco_otro : BANCOS[g.banco] || '') + ' N° ' + esc(g.n_cuenta) + ' (CCI ' + esc(g.cci) + ')';
       h = '<p style="text-align:center"><b>' + (d.reembolso.tipos.indexOf('ODONTOLOGICO') >= 0 ? 'SOLICITUD DE REEMBOLSO ODONTOLÓGICO' : 'SOLICITUD DE REEMBOLSO') + '</b></p>' +
         '<table><tr><th>Titular</th><td>' + nom(t) + ' · ' + esc(t.tipo_documento) + ' ' + esc(t.n_documento) + ' · ' + esc(t.edad) + ' años</td></tr>' +

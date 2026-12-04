@@ -1749,6 +1749,8 @@ def _recibir_entrada_usuario_arbol(conversacion_id: int, texto: str = None,
                 validacion = nodo["validacion"] or {}
                 variable_nombre = validacion.get("variable")
                 tipo_campo = validacion.get("tipo")
+                if nodo["codigo"] == "webchat_pide_celular":
+                    tipo_campo = "telefono_pe"      # este nodo SIEMPRE valida como celular peruano
                 valor = archivo_url if tipo_campo in ("imagen", "ubicacion") else texto
 
                 if tipo_campo == "imagen" and validacion.get("multiple") and variable_nombre:
@@ -1785,14 +1787,14 @@ def _recibir_entrada_usuario_arbol(conversacion_id: int, texto: str = None,
                     # al inicio (se descarta); cualquier otro símbolo se sigue rechazando.
                     if valor_recortado.startswith("+"):
                         valor_recortado = valor_recortado[1:]
-                    if not re.match(r"^\d{9,}$", valor_recortado):
+                    # Dic-2026: un cliente escribió 10 dígitos, se guardó tal cual y el SMS nunca llegó. Un celular
+                    # peruano tiene 9 dígitos y empieza con 9 (con código de país: 51 + esos 9 = 11 dígitos).
+                    if not (re.fullmatch(r"9\d{8}", valor_recortado) or re.fullmatch(r"519\d{8}", valor_recortado)):
                         return [{"type": "mensaje_bot", "payload": {
-                            "texto": "Ese celular no parece válido. Escribe solo números, "
-                                     "mínimo 9 dígitos, sin espacios, letras, guiones ni otros "
-                                     "símbolos (ejemplo: 987654321)."}}]
-                    # Si viene sin código de país (9 dígitos exactos), se le agrega "51"
-                    # -- igual que hacía el flujo de WhatsApp. Si ya trae más dígitos,
-                    # se asume que ya incluye el código y se deja tal cual.
+                            "texto": "Ese celular no parece válido 📱 Los celulares de Perú tienen 9 dígitos y "
+                                     "empiezan con 9. Escríbelo solo con números, sin espacios ni guiones "
+                                     "(ejemplo: 987654321)."}}]
+                    # Sin código de país (9 dígitos) se le agrega "51", igual que hacía el flujo de WhatsApp.
                     valor = "51" + valor_recortado if len(valor_recortado) == 9 else valor_recortado
 
                 # Número corto (ej. el número de un registro de una lista,

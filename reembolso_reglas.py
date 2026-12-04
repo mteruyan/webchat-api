@@ -5,7 +5,9 @@ Módulo puro (sin base de datos ni red): lo usan siniestralidad.py (servidor) y 
 (static/siniestralidad.html, a través de catalogo_publico()).
 
 Tipos de reembolso (se pueden combinar en una misma solicitud):
-  AMBULATORIO, MEDICAMENTOS, EXAMENES, REHABILITACION, HOSPITALIZACION, DOBLE_SEGURO
+  AMBULATORIO, MEDICAMENTOS, EXAMENES, REHABILITACION, HOSPITALIZACION, DOBLE_SEGURO,
+  MONTURAS_CRISTALES (solicitud firmada por un oftalmólogo + orden médica + factura) y
+  PLANTILLA_ORTOPEDICA (solo la solicitud y la factura)
 Excepción: ODONTOLOGICO tiene otro formato (la hoja 2 la llena un odontólogo y lleva odontograma), por eso se presenta
 SOLO, sin combinarse con los demás tipos. Según los tratamientos que el cliente declara se piden las placas
 (radiografías) que indica el formato: obturación proximal, endodoncia, pulpectomía, radiografía facturada.
@@ -51,6 +53,11 @@ TIPOS = {
                         "ayuda": "Estancia hospitalaria, con o sin cirugía."},
     "DOBLE_SEGURO": {"titulo": "Doble seguro",
                      "ayuda": "Tuviste cobertura de otra aseguradora o EPS por la misma atención."},
+    "MONTURAS_CRISTALES": {"titulo": "Monturas y cristales",
+                           "ayuda": "Lentes indicados por un médico oftalmólogo: se pide su hoja firmada, la orden "
+                                    "médica y la factura."},
+    "PLANTILLA_ORTOPEDICA": {"titulo": "Plantilla ortopédica",
+                             "ayuda": "Solo necesitas la factura de la plantilla."},
     "ODONTOLOGICO": {"titulo": "Reembolso odontológico",
                      "ayuda": "Atención con tu odontólogo. Se presenta aparte de los demás tipos, y el beneficio "
                               "depende de tu plan de salud."},
@@ -86,6 +93,9 @@ VARIANTES_DOBLE = {
     "OTRA_EPS": "Reembolso ya solicitado en otra EPS u otra aseguradora",
 }
 VARIANTES_CON_MIXTA = ("AMB_CREDITO", "HOSP_CREDITO")      # ahí se pregunta si la atención fue mixta
+
+# Tipos que NO llevan la hoja del médico tratante (cada uno trae sus propios documentos).
+SIN_HOJA_MEDICO = ("ODONTOLOGICO", "MONTURAS_CRISTALES", "PLANTILLA_ORTOPEDICA")
 
 _RUC = f"Sanitas Perú S.A. (RUC {RUC_SANITAS})"
 _FIRMA = "la firma y sello del médico con CMP"
@@ -167,6 +177,21 @@ DOCUMENTOS = {
                         "maximo": 20,
                         "ayuda": "Copia de los recibos por honorarios, facturas, recetas y/u órdenes médicas. Si es "
                                  "necesario, te pediremos también la copia de la póliza de la otra compañía."},
+    # --- Monturas y cristales / plantilla ortopédica ---
+    "hoja_oftalmologo": {"etiqueta": "Solicitud de reembolso firmada por el médico oftalmólogo", "grupo": "medico",
+                         "lectura": "medico", "maximo": 4,
+                         "ayuda": "La página 2 de la solicitud, llenada por tu médico oftalmólogo: nombre del paciente, "
+                                  f"diagnóstico, fecha de consulta, y {_FIRMA}."},
+    "orden_lentes": {"etiqueta": "Orden médica de las monturas y cristales", "grupo": "medico", "lectura": "medico",
+                     "maximo": 4,
+                     "ayuda": "La orden del médico oftalmólogo con los datos del paciente, la medida o prescripción de "
+                              f"los lentes, y {_FIRMA}."},
+    "factura_lentes": {"etiqueta": "Factura de las monturas y cristales", "grupo": "sustento",
+                       "lectura": "comprobante", "maximo": 6, "aceptados": ("FACTURA",),
+                       "ayuda": f"Factura original a nombre de {_RUC}."},
+    "factura_plantilla": {"etiqueta": "Factura de la plantilla ortopédica", "grupo": "sustento",
+                          "lectura": "comprobante", "maximo": 6, "aceptados": ("FACTURA",),
+                          "ayuda": f"Factura original a nombre de {_RUC}."},
     # --- Reembolso odontológico ---
     "hoja_odontologica": {"etiqueta": "Hoja del odontólogo tratante (hoja 2)", "grupo": "medico", "lectura": "medico",
                           "maximo": 4,
@@ -205,6 +230,10 @@ REQUISITOS = {
                         ("recibo_honorarios", OBLIG_SI_CIRUGIA), ("facturas_hospitalizacion", SI)],
     # Odontológico: la hoja del odontólogo reemplaza a la hoja del médico; las placas dependen de los tratamientos.
     "ODONTOLOGICO": [("hoja_odontologica", SI), ("factura_odonto", SI)],
+    # Monturas y cristales: la solicitud (hoja) firmada por el oftalmólogo, la orden médica y la factura.
+    "MONTURAS_CRISTALES": [("hoja_oftalmologo", SI), ("orden_lentes", SI), ("factura_lentes", SI)],
+    # Plantilla ortopédica: la solicitud (la que firma el cliente en el webchat) y la factura.
+    "PLANTILLA_ORTOPEDICA": [("factura_plantilla", SI)],
 }
 REQUISITOS_DOBLE = {
     "AMB_CREDITO": [("facturas_doble", SI), ("detalle_doble", SI), ("doc_primera_atencion", SI)],
@@ -245,8 +274,10 @@ NOTAS = [
     "documentos que sustenten el tratamiento, dentro de los plazos establecidos.",
     "Reembolso odontológico: el beneficio se realiza siempre que lo indique tu plan de salud contratado. Todas las "
     "facturas deben presentarse con el sello de «CANCELADO».",
-    "Si eliges cheque, el plazo de pago es de 8 días útiles; con abono en cuenta es de "
-    f"{PAGO_DIAS_UTILES} días útiles y no tiene ninguna comisión.",
+    "Monturas y cristales: la solicitud debe estar firmada por un médico oftalmólogo, y debes adjuntar la orden médica "
+    "y la factura. Plantilla ortopédica: la solicitud y la factura.",
+    "El pago se hace únicamente por abono en la cuenta bancaria que ingreses en este formulario "
+    "(no tiene ninguna comisión). Revisa bien tu número de cuenta y tu CCI.",
 ]
 
 
@@ -262,6 +293,7 @@ def catalogo_publico() -> dict:
         "documentos": {k: {"etiqueta": v["etiqueta"], "ayuda": v["ayuda"], "maximo": v["maximo"]}
                        for k, v in DOCUMENTOS.items()},
         "requisitos": {k: [[d, o] for d, o in v] for k, v in REQUISITOS.items()},
+        "sin_hoja_medico": list(SIN_HOJA_MEDICO),
         "requisitos_doble": {k: [[d, o] for d, o in v] for k, v in REQUISITOS_DOBLE.items()},
         "tratamientos_odonto": {k: {"titulo": v["titulo"], "ayuda": v["ayuda"], "docs": [[d, o] for d, o in v["docs"]]}
                                 for k, v in TRATAMIENTOS_ODONTO.items()},
@@ -397,9 +429,10 @@ def documentos_requeridos(decl: dict) -> list:
     """Checklist de la solicitud (unión de los tipos elegidos, sin repetir documentos), en el orden del catálogo:
     [{"clave", "etiqueta", "ayuda", "maximo", "obligatorio", "tipos": [...]}]."""
     cirugia = bool((decl.get("hospitalizacion") or {}).get("cirugia"))
-    odonto = "ODONTOLOGICO" in (decl.get("tipos") or [])
-    # La hoja del médico se pide siempre, salvo en el odontológico (ahí la reemplaza la hoja del odontólogo).
-    visto: dict[str, dict] = {} if odonto else {"medico": {"obligatorio": True, "tipos": []}}
+    # La hoja del médico se pide siempre, salvo cuando TODOS los tipos elegidos traen su propia hoja o ninguna
+    # (odontológico, monturas y cristales, plantilla ortopédica).
+    con_hoja = [t for t in (decl.get("tipos") or []) if t not in SIN_HOJA_MEDICO]
+    visto: dict[str, dict] = {"medico": {"obligatorio": True, "tipos": []}} if con_hoja else {}
     for tipo in decl.get("tipos") or []:
         if tipo == "DOBLE_SEGURO":
             lista = REQUISITOS_DOBLE.get((decl.get("doble_seguro") or {}).get("variante"), [])
@@ -421,7 +454,7 @@ def documentos_requeridos(decl: dict) -> list:
             actual["obligatorio"] = actual["obligatorio"] or oblig
             if tipo not in actual["tipos"]:
                 actual["tipos"].append(tipo)
-        if "medico" in visto and tipo not in visto["medico"]["tipos"]:
+        if "medico" in visto and tipo not in SIN_HOJA_MEDICO and tipo not in visto["medico"]["tipos"]:
             visto["medico"]["tipos"].append(tipo)
     salida = []
     for clave, d in DOCUMENTOS.items():
@@ -524,12 +557,18 @@ def _obs_medico(doc: str, L: dict, ctx: dict) -> list:
         out.append("se ve ilegible o con enmendaduras")
     if not L.get("tiene_firma_y_sello"):
         out.append("no se ve la firma y el sello del médico")
+    if doc in ("hoja_oftalmologo", "orden_lentes"):
+        esp = "".join(_tokens(L.get("especialidad")))
+        if not esp:
+            out.append("no se pudo confirmar que el médico sea oftalmólogo (no se ve su especialidad)")
+        elif "OFTALMO" not in esp:
+            out.append(f"el médico no parece oftalmólogo (especialidad: {L.get('especialidad')})")
     # El odontólogo tiene COP, no CMP: en la hoja odontológica solo se revisan firma y sello.
     if doc != "hoja_odontologica" and not re.sub(r"\D", "", str(L.get("cmp") or "")):
         out.append("no se ve el CMP del médico")
     if doc in ("receta", "orden_examenes", "orden_terapia") and not str(L.get("cie10") or "").strip():
         out.append("no se ve el diagnóstico con CIE10")
-    if doc in ("medico", "hoja_odontologica") and not str(L.get("diagnostico") or "").strip():
+    if doc in ("medico", "hoja_odontologica", "hoja_oftalmologo") and not str(L.get("diagnostico") or "").strip():
         out.append("no se ve el diagnóstico")
     cargo = str(L.get("cargo_emisor") or "").upper()
     if doc in ("orden_terapia", "informe_terapia") and cargo in ("TERAPISTA", "TECNOLOGO"):
@@ -540,7 +579,7 @@ def _obs_medico(doc: str, L: dict, ctx: dict) -> list:
     fecha = _fecha(L.get("fecha"))
     decl = ctx["decl"]
     if fecha:
-        if doc in ("medico", "hoja_odontologica"):
+        if doc in ("medico", "hoja_odontologica", "hoja_oftalmologo"):
             declarada = _fecha(decl.get("fecha_atencion"))
             if declarada and fecha != declarada:
                 out.append(f"la fecha ({_fecha_texto(fecha)}) no coincide con la fecha de atención declarada "

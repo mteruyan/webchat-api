@@ -37,7 +37,7 @@ import threading
 import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturoTimeout
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import requests
 
@@ -801,8 +801,8 @@ def leer_guardado(token: str) -> dict:
         return no
     if not sol["ruta_dni_anverso"]:
         return {"status": 400, "body": {"ok": False, "motivo": "Primero sube la foto de tu documento."}}
-    if isinstance(sol["ocr"], dict) and sol["ocr"]:
-        ocr = sol["ocr"]                                   # ya se leyó esta foto
+    if isinstance(sol["ocr"], dict) and sol["ocr"].get("v") == 2:
+        ocr = sol["ocr"]                                   # ya se leyó esta foto (con todos los datos)
     else:
         try:
             contenido = DESCARGAR(sol["ruta_dni_anverso"])
@@ -846,6 +846,11 @@ _PROMPT_OCR = """Eres un lector de documentos de identidad peruanos. Mira la ima
  "numero": "número del documento sin espacios ni guiones (en el DNI son 8 dígitos; NO uses el dígito verificador)",
  "nombres": "nombres tal como aparecen",
  "apellidos": "apellido paterno y materno tal como aparecen",
+ "apellido_paterno": "primer apellido (en el DNI: «Primer apellido»)",
+ "apellido_materno": "segundo apellido (en el DNI: «Segundo apellido»)",
+ "fecha_nacimiento": "fecha de nacimiento en formato AAAA-MM-DD",
+ "sexo": "M"|"F"|"" (en el DNI aparece como M o F),
+ "domicilio": "dirección completa (calle, número, distrito) si aparece en esta cara del documento; vacío si no",
  "legible": true|false}
 Si un dato no se lee, déjalo como cadena vacía. No inventes datos."""
 
@@ -857,7 +862,7 @@ def leer_documento(contenido: bytes, content_type: str) -> dict | None:
         from google.genai import types
         r, _modelo = planes._generar([types.Part.from_bytes(data=contenido, mime_type=content_type or "image/jpeg"),
                                       _PROMPT_OCR], paciencia=10, tarea="lectura_documento", temperature=0,
-                                     response_mime_type="application/json", max_output_tokens=400)
+                                     response_mime_type="application/json", max_output_tokens=700)
         texto = (r.text or "").strip()
         texto = re.sub(r"^```(?:json)?|```$", "", texto).strip()
         return json.loads(texto)
@@ -877,11 +882,33 @@ def leer_documento(contenido: bytes, content_type: str) -> dict | None:
     numero = re.sub(r"[\s.\-]", "", str(d.get("numero") or "")).upper()[:20]
     nombre = _mayus(f"{d.get('nombres') or ''} {d.get('apellidos') or ''}")
     nombres, apellidos = _mayus(d.get("nombres")), _mayus(d.get("apellidos"))
-    return {"es_documento": bool(d.get("es_documento")), "legible": bool(d.get("legible", True)),
+    paterno, materno = _mayus(d.get("apellido_paterno"), 60), _mayus(d.get("apellido_materno"), 60)
+    paterno = paterno if _RE_NOMBRE.match(paterno or "") else ""
+    materno = materno if _RE_NOMBRE.match(materno or "") else ""
+    apellidos = apellidos if _RE_NOMBRE.match(apellidos or "") else ""
+    if not apellidos and (paterno or materno):
+        apellidos = f"{paterno} {materno}".strip()
+    if apellidos and not paterno:                       # solo vino el texto junto: se separa en paterno y materno
+        partes = apellidos.split(" ")
+        paterno, materno = partes[0], " ".join(partes[1:])
+    nacimiento = _fecha_iso(d.get("fecha_nacimiento"))
+    edad = None
+    if nacimiento:
+        try:
+            hoy, nac = datetime.now(LIMA_TZ).date(), date.fromisoformat(nacimiento)
+            edad = hoy.year - nac.year - ((hoy.month, hoy.day) < (nac.month, nac.day))
+            edad = edad if 0 <= edad <= 120 else None
+        except ValueError:
+            nacimiento = ""
+    sexo = str(d.get("sexo") or "").strip().upper()[:1]
+    domicilio = re.sub(r"\s+", " ", str(d.get("domicilio") or "")).strip()[:200]
+    return {"v": 2, "es_documento": bool(d.get("es_documento")), "legible": bool(d.get("legible", True)),
             "tipo": tipo if tipo in TIPOS_DOCUMENTO else "OTRO", "numero": numero,
             "nombre": nombre if _RE_NOMBRE.match(nombre or "") else "",
             "nombres": nombres if _RE_NOMBRE.match(nombres or "") else "",
-            "apellidos": apellidos if _RE_NOMBRE.match(apellidos or "") else ""}
+            "apellidos": apellidos, "apellido_paterno": paterno, "apellido_materno": materno,
+            "fecha_nacimiento": nacimiento or "", "edad": edad,
+            "sexo": sexo if sexo in ("M", "F") else "", "domicilio": domicilio}
 
 
 # ---------- Reembolso: datos, DNI y comprobantes a tablas (migracion_reembolsos.sql) ----------
@@ -920,7 +947,8 @@ imagen y responde SOLO un JSON con:
  "cie10": "código CIE10 si aparece (por ejemplo J00), vacío si no aparece",
  "cmp": "número de CMP del médico si aparece, vacío si no aparece",
  "tiene_firma_y_sello": true|false (true solo si se ven la firma Y el sello del profesional),
- "cargo_emisor": "MEDICO"|"TERAPISTA"|"TECNOLOGO"|"OTRO"|"NO_SE_VE" (quién emite el documento, según su sello o cargo)}
+ "cargo_emisor": "MEDICO"|"TERAPISTA"|"TECNOLOGO"|"OTRO"|"NO_SE_VE" (quién emite el documento, según su sello o cargo),
+ "especialidad": "especialidad del médico si aparece en el sello o el membrete (por ejemplo Oftalmología), vacío si no"}
 Si un dato no se lee, déjalo como cadena vacía. No inventes datos."""
 _RE_FECHA_ISO = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 
@@ -1002,6 +1030,7 @@ def leer_documento_medico(contenido: bytes, content_type: str) -> dict | None:
             "cie10": re.sub(r"[^A-Za-z0-9.]", "", str(d.get("cie10") or ""))[:10].upper(),
             "cmp": re.sub(r"\D", "", str(d.get("cmp") or ""))[:10],
             "tiene_firma_y_sello": bool(d.get("tiene_firma_y_sello")),
+            "especialidad": re.sub(r"\s+", " ", str(d.get("especialidad") or "")).strip()[:60],
             "cargo_emisor": cargo if cargo in ("MEDICO", "TERAPISTA", "TECNOLOGO", "OTRO") else "NO_SE_VE"}
 
 
@@ -1294,51 +1323,47 @@ def _validar_reembolso(f: dict) -> tuple[dict | None, str]:
         if parentesco not in PARENTESCOS or parentesco == "TITULAR":
             return None, "Indica el parentesco del paciente con el titular."
         paciente["parentesco"] = parentesco
-    registrada = bool(f.get("cuenta_registrada"))
-    pago = {}
-    if not registrada:
-        g = f.get("pago") if isinstance(f.get("pago"), dict) else {}
-        # Forma de pago: abono en cuenta o cheque. En ambos casos la cuenta y el CCI son obligatorios.
-        forma = str(g.get("forma") or "").upper()
-        if forma not in ("ABONO", "CHEQUE"):
-            return None, "Elige la forma de pago: abono en cuenta o cheque."
-        pago = {"forma": forma}
-        banco = str(g.get("banco") or "").upper()
-        if banco not in BANCOS:
-            return None, "Elige el banco."
-        banco_otro = _mayus(g.get("banco_otro"), 40) if banco == "OTRO" else ""
-        if banco == "OTRO" and len(banco_otro) < 3:
-            return None, "Escribe el nombre del banco."
-        tipo_cuenta = str(g.get("tipo_cuenta") or "").upper()
-        if tipo_cuenta not in ("AHORROS", "CORRIENTE"):
-            return None, "Elige el tipo de cuenta."
-        cuenta = re.sub(r"\D", "", str(g.get("n_cuenta") or ""))
-        cci = re.sub(r"\D", "", str(g.get("cci") or ""))
-        falla = error_cuenta(banco, tipo_cuenta, cuenta, cci)
-        if falla:
-            return None, falla
-        cci_ok = cci_control_ok(cci)
-        if cci_ok is False:
-            if CCI_CONTROL == "bloquear" or banco in BANCOS_VERIFICADOS:
-                return None, "El CCI no parece correcto (falla su dígito de control). Revísalo con tu banco."
-            logger.warning("siniestralidad: CCI con dígitos de control que no cuadran (solicitud en firma)")
-        titular_cuenta = _mayus(g.get("titular_cuenta"))
-        if not _RE_NOMBRE.match(titular_cuenta or "") or len(titular_cuenta.split(" ")) < 2:
-            return None, "Escribe el nombre completo del titular de la cuenta."
-        doc_tipo = str(g.get("doc_tipo") or "").upper()
-        if doc_tipo not in ("DNI", "RUC", "CE"):
-            return None, "Elige el documento con el que se abrió la cuenta."
-        doc_num = re.sub(r"[\s.\-]", "", str(g.get("doc_numero") or "")).upper()
-        if not ((doc_tipo == "DNI" and re.fullmatch(r"\d{8}", doc_num)) or
-                (doc_tipo == "RUC" and re.fullmatch(r"\d{11}", doc_num)) or
-                (doc_tipo == "CE" and re.fullmatch(r"[A-Z0-9]{8,12}", doc_num))):
-            return None, "Revisa el N° del documento con el que se abrió la cuenta."
-        correo = _validar_correo(g.get("correo"))
-        if not correo:
-            return None, "Escribe un correo válido para el aviso del abono."
-        pago.update({"banco": banco, "banco_otro": banco_otro, "tipo_cuenta": tipo_cuenta, "n_cuenta": cuenta,
-                     "cci": cci, "cci_control_ok": cci_ok, "titular_cuenta": titular_cuenta, "doc_tipo": doc_tipo, "doc_numero": doc_num,
-                     "correo": correo})
+    # Dic-2026: SIEMPRE se piden los datos de la cuenta (no se confía en una cuenta ya registrada) y el único pago
+    # es el abono en cuenta (se retiró el cheque). Una página vieja que mande "cuenta_registrada" se ignora.
+    registrada = False
+    g = f.get("pago") if isinstance(f.get("pago"), dict) else {}
+    pago = {"forma": "ABONO"}
+    banco = str(g.get("banco") or "").upper()
+    if banco not in BANCOS:
+        return None, "Elige el banco."
+    banco_otro = _mayus(g.get("banco_otro"), 40) if banco == "OTRO" else ""
+    if banco == "OTRO" and len(banco_otro) < 3:
+        return None, "Escribe el nombre del banco."
+    tipo_cuenta = str(g.get("tipo_cuenta") or "").upper()
+    if tipo_cuenta not in ("AHORROS", "CORRIENTE"):
+        return None, "Elige el tipo de cuenta."
+    cuenta = re.sub(r"\D", "", str(g.get("n_cuenta") or ""))
+    cci = re.sub(r"\D", "", str(g.get("cci") or ""))
+    falla = error_cuenta(banco, tipo_cuenta, cuenta, cci)
+    if falla:
+        return None, falla
+    cci_ok = cci_control_ok(cci)
+    if cci_ok is False:
+        if CCI_CONTROL == "bloquear" or banco in BANCOS_VERIFICADOS:
+            return None, "El CCI no parece correcto (falla su dígito de control). Revísalo con tu banco."
+        logger.warning("siniestralidad: CCI con dígitos de control que no cuadran (solicitud en firma)")
+    titular_cuenta = _mayus(g.get("titular_cuenta"))
+    if not _RE_NOMBRE.match(titular_cuenta or "") or len(titular_cuenta.split(" ")) < 2:
+        return None, "Escribe el nombre completo del titular de la cuenta."
+    doc_tipo = str(g.get("doc_tipo") or "").upper()
+    if doc_tipo not in ("DNI", "RUC", "CE"):
+        return None, "Elige el documento con el que se abrió la cuenta."
+    doc_num = re.sub(r"[\s.\-]", "", str(g.get("doc_numero") or "")).upper()
+    if not ((doc_tipo == "DNI" and re.fullmatch(r"\d{8}", doc_num)) or
+            (doc_tipo == "RUC" and re.fullmatch(r"\d{11}", doc_num)) or
+            (doc_tipo == "CE" and re.fullmatch(r"[A-Z0-9]{8,12}", doc_num))):
+        return None, "Revisa el N° del documento con el que se abrió la cuenta."
+    correo = _validar_correo(g.get("correo"))
+    if not correo:
+        return None, "Escribe un correo válido para el aviso del abono."
+    pago.update({"banco": banco, "banco_otro": banco_otro, "tipo_cuenta": tipo_cuenta, "n_cuenta": cuenta,
+                 "cci": cci, "cci_control_ok": cci_ok, "titular_cuenta": titular_cuenta, "doc_tipo": doc_tipo, "doc_numero": doc_num,
+                 "correo": correo})
     # Tipo(s) de reembolso, fechas y reglas de negocio del manual (90 días, vigencia de 7 días de la receta u orden,
     # orden de terapia, atención mixta...). Si una falla, se bloquea: ver reembolso_reglas.py.
     declaracion, motivo = reglas.normalizar_declaracion(f.get("reembolso"), datetime.now(LIMA_TZ).date())
@@ -1998,8 +2023,7 @@ def _pdf_reembolso(datos: dict, firma_png: bytes, fotos: list, adjuntos: list, a
         cheque = g.get("forma") == "CHEQUE"
         banco = g.get("banco_otro") if g.get("banco") == "OTRO" else BANCOS.get(g.get("banco"), g.get("banco"))
         h += _tabla_campos([
-            [("¿Ya registraste tu cuenta en Sanitas?", "No"), ("Forma de pago", "Cheque" if cheque else "Abono en cuenta"),
-             ("Correo", g.get("correo"))],
+            [("Forma de pago", "Cheque" if cheque else "Abono en cuenta"), ("Correo", g.get("correo"))],
             [("Banco", banco), ("Tipo de cuenta", "Cuenta de ahorros" if g.get("tipo_cuenta") == "AHORROS"
                                 else "Cuenta corriente")],
             [("N° de cuenta", g.get("n_cuenta")), ("CCI", g.get("cci"))],

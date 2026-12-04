@@ -9701,12 +9701,96 @@ _SQL_ASESORES_CONV = """COALESCE(
     (SELECT a3.nombre_display FROM asesores a3 WHERE a3.id = c.asesor_id))"""
 
 
+_COLUMNAS_BUSQUEDA = """c.id, u.nombre, u.telefono, u.dni, c.estado, cam.nombre,
+                       c.iniciado_en, c.cerrado_en, c.entrada_cola, c.asignado_en,
+                       a.nombre_display, et.nombre, """
+
+
+def _resultado_busqueda(filas) -> list:
+    """Filas de la búsqueda (mismas columnas que _buscar_conversaciones) -> lista de dicts para las consolas."""
+    resultado = []
+    for (conv_id, nombre, telefono, dni, estado, campana, iniciado_en, cerrado_en,
+         entrada_cola, asignado_en, asesor_nombre, etiqueta, atendieron, origen, dentro) in filas:
+        resultado.append({
+            "coincide_dentro": bool(dentro),
+            "direccion": "saliente" if origen in _ORIGENES_SALIENTES else "entrante",
+            "via": _VIA_ORIGEN.get(origen),
+            "conversacion_id": conv_id,
+            "usuario_nombre": nombre or f"Usuario {conv_id}",
+            "telefono": telefono,
+            "dni": dni,
+            "estado": estado,
+            "campana": campana,
+            "iniciado_en": iniciado_en.isoformat() if iniciado_en else None,
+            "cerrado_en": cerrado_en.isoformat() if cerrado_en else None,
+            "entrada_cola": entrada_cola.isoformat() if entrada_cola else None,
+            "asignado_en": asignado_en.isoformat() if asignado_en else None,
+            "asesor_nombre": asesor_nombre,
+            "atendieron": atendieron,
+            "etiqueta": etiqueta,
+        })
+    return resultado
+
+
+def _buscar_conversaciones_rapida(query: str, campana_ids: list | None = None) -> list | None:
+    """Búsqueda con prefijo, sin recorrer mensajes ni variables (usa los índices de usuarios_webchat):
+       C997855645 -> celular exacto · D40401071 -> documento exacto.
+    None = la consulta no lleva prefijo: sigue la búsqueda de siempre (nombre, #código, "contiene", etc.).
+    Un nombre como "Carlos" o "Diana" NO se confunde: tras la letra solo se aceptan dígitos."""
+    m_cel = re.fullmatch(r"[cC]\s*\+?([\d\s-]{9,16})", query)
+    m_doc = re.fullmatch(r"[dD]\s*(\d{7,12})", query)
+    if not m_cel and not m_doc:
+        return None
+    if m_cel:
+        digitos = re.sub(r"\D", "", m_cel.group(1))
+        nueve = digitos[-9:] if digitos.startswith("51") and len(digitos) == 11 else digitos
+        variantes = list({nueve, "51" + nueve, "+51" + nueve, digitos})
+        columna, exacto = "u.telefono", variantes
+        sufijo = nueve if len(nueve) == 9 else None
+    else:
+        digitos = m_doc.group(1)
+        columna, exacto, sufijo = "u.dni", list({digitos, digitos.lstrip("0") or digitos, digitos.zfill(8)}), None
+
+    def _consulta(cur, condicion: str, parametros: tuple) -> list:
+        cur.execute(
+            f"""SELECT {_COLUMNAS_BUSQUEDA}{_SQL_ASESORES_CONV}, c.origen, FALSE AS dentro
+                FROM usuarios_webchat u
+                JOIN conversaciones c ON c.usuario_id = u.id
+                LEFT JOIN campanas cam ON cam.id = c.campana_id
+                LEFT JOIN asesores a ON a.id = c.asesor_id
+                LEFT JOIN etiquetas_cierre et ON et.id = c.etiqueta_cierre_id
+                WHERE {condicion} AND (%s::int[] IS NULL OR c.campana_id = ANY(%s::int[]))
+                ORDER BY c.iniciado_en DESC LIMIT 50""", parametros + (campana_ids, campana_ids))
+        return cur.fetchall()
+
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            filas = _consulta(cur, f"{columna} = ANY(%s)", (exacto,))
+            if not filas and sufijo:
+                # Número guardado con otro formato (espacios, guiones): se compara por los últimos 9 dígitos.
+                filas = _consulta(cur, "RIGHT(regexp_replace(u.telefono, '[^0-9]', '', 'g'), 9) = %s", (sufijo,))
+    finally:
+        release_connection(conn)
+    if not filas and m_doc:
+        # Sin titular con ese documento: puede ser el PACIENTE de un "Pase de atención" (va dentro de la
+        # conversación). Esa búsqueda es más lenta, por eso solo se hace si la rápida no encontró nada.
+        return None
+    return _resultado_busqueda(filas)
+
+
 def _buscar_conversaciones(query: str, campana_ids: list | None = None) -> list:
     """Busca conversaciones (de cualquier estado: bot, en_cola, asignada o
     cerrada) por celular, DNI o nombre del cliente — usa ILIKE (contiene, sin
     importar mayúsculas) para no obligar a escribir el dato exacto completo.
     También por CÓDIGO de conversación: "6888" o "#6888" (ese resultado sale primero)."""
     query = (query or "").strip()
+    rapida = _buscar_conversaciones_rapida(query, campana_ids)
+    if rapida is not None:
+        return rapida
+    m_prefijo_doc = re.fullmatch(r"[dD]\s*(\d{7,12})", query)
+    if m_prefijo_doc:       # "D40401071" sin titular: se busca el número "dentro" de las conversaciones (paciente de un pase)
+        query = m_prefijo_doc.group(1)
     m_id = re.fullmatch(r"#?\s*(\d{1,9})", query)
     conv_id_buscado = int(m_id.group(1)) if m_id else None
     solo_codigo = query.startswith("#") or (conv_id_buscado is not None and len(query) < 3)
