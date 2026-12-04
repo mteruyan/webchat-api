@@ -635,6 +635,12 @@ def reembolsos_doc_js():
     return FileResponse("static/reembolsos_doc.js", media_type="application/javascript", headers=_HEADERS_CONSOLA)
 
 
+@app.get("/static/formatos_seguimiento.js")
+def formatos_seguimiento_js():
+    """Vista «Seguimiento de formatos» (+ resumen del supervisor). Lo carga formatos_menu.js al abrirla."""
+    return FileResponse("static/formatos_seguimiento.js", media_type="application/javascript", headers=_HEADERS_CONSOLA)
+
+
 @app.get("/supervisor")
 def consola_supervisor():
     """Consola de supervisor — URL fija."""
@@ -8448,6 +8454,15 @@ async def _entregar_siniestralidad(e: dict):
                                    "n_documento", "dependientes", "firmado", "alerta", "estado_conv", "formato",
                                    "texto_asesor")}
     aviso["en_conversacion"] = bool(e.get("mensaje_id")) and e.get("estado_conv") == "asignada"
+    if not e.get("asesor_id") and e.get("solicitud_id"):
+        # Trámite de autoservicio: el cliente firmó -> pasa a «por atender» en la pestaña Tareas del backoffice.
+        with contextlib.suppress(Exception):
+            await _plan_asignar_y_avisar()   # por si nadie lo tenía asignado todavía
+            bo = await asyncio.to_thread(siniestralidad.asesor_backoffice_de, e["solicitud_id"])
+            if bo:
+                await _enviar_tareas(bo)
+                await manager.enviar_a_asesor(bo, {"type": "tramite_firmado", "payload": {
+                    "texto": f"✅ {e.get('nombre') or 'Un cliente'} firmó su trámite: ya lo puedes atender."}})
     for asesor in {e.get("asesor_id"), e.get("asesor_actual") if e.get("estado_conv") == "asignada" else None} - {None}:
         with contextlib.suppress(Exception):
             await manager.enviar_a_asesor(asesor, {"type": "siniestralidad_firmada", "payload": aviso})
@@ -8532,6 +8547,34 @@ async def formatos_firmados(q: str = "", authorization: str | None = Header(None
     """Formatos firmados de un cliente, por correo, celular o documento (búsqueda exacta)."""
     await asyncio.to_thread(_verificar_staff, authorization)
     return await asyncio.to_thread(siniestralidad.buscar_firmados, q)
+
+
+@app.get("/formatos/seguimiento")
+async def formatos_seguimiento(estado: str = "", formato: str = "", origen: str = "", q: str = "", dias: int = 30,
+                               authorization: str | None = Header(None)):
+    """Últimos formatos enviados (por asesor o por autoservicio del cliente) con su estado: pendiente por firmar,
+    abierto, firmado, atendido, vencido o anulado. Lo ve todo el personal (asesores y supervisores)."""
+    await asyncio.to_thread(_verificar_staff, authorization)
+    return await asyncio.to_thread(siniestralidad.listar_seguimiento, estado, formato, origen, q, dias)
+
+
+@app.get("/formatos/resumen")
+async def formatos_resumen(dias: int = 7, origen: str = "cliente", authorization: str | None = Header(None)):
+    """Resumen para el supervisor: trámites por atender, atendidos, sin asignar, tiempos y carga por asesor."""
+    await asyncio.to_thread(_verificar_supervisor, authorization)
+    return await asyncio.to_thread(siniestralidad.resumen_tramites, dias, origen)
+
+
+@app.post("/formatos/atendido")
+async def formatos_atendido(request: Request, authorization: str | None = Header(None)):
+    staff_id = await asyncio.to_thread(_verificar_staff, authorization)
+    try:
+        datos = await request.json()
+    except Exception:  # noqa: BLE001
+        raise HTTPException(status_code=400, detail="Solicitud inválida")
+    datos = datos if isinstance(datos, dict) else {}
+    return await asyncio.to_thread(siniestralidad.marcar_atendido, staff_id, datos.get("id"),
+                                   bool(datos.get("atendido", True)))
 
 
 # ---- Módulo «Documentación de reembolsos» (reembolso_doc.py): archivos del cliente + auditoría médica ----
@@ -9022,12 +9065,16 @@ def _lanzar_tarea(coro):
 
 async def _enviar_tareas(asesor_id: int):
     datos = await asyncio.to_thread(planes.tareas_de_asesor, asesor_id)
+    # Trámites que el cliente pidió solo desde el widget (Trámites Administrativos): van en la misma pestaña «Tareas».
+    datos["tramites"] = await asyncio.to_thread(siniestralidad.tramites_de_asesor, asesor_id)
     await manager.enviar_a_asesor(asesor_id, {"type": "tareas_backoffice", "payload": datos})
 
 
 async def _plan_asignar_y_avisar():
     try:
-        for asesor_id in await asyncio.to_thread(planes.asignar_pendientes):
+        asesores = set(await asyncio.to_thread(planes.asignar_pendientes))
+        asesores |= set(await asyncio.to_thread(siniestralidad.asignar_tramites_pendientes))
+        for asesor_id in asesores:
             await _enviar_tareas(asesor_id)
     except Exception:  # noqa: BLE001
         logger.exception("Plan de salud: no se pudieron asignar las solicitudes")
@@ -9330,6 +9377,16 @@ async def ws_asesor(websocket: WebSocket, token: str, pausado: int = 0):
                         await _plan_asignar_y_avisar()
 
             elif tipo == "obtener_tareas":
+                await _enviar_tareas(asesor_id)
+
+            elif tipo == "tramite_atender":
+                # Backoffice: marca como atendido un trámite de autoservicio ya firmado por el cliente.
+                if not es_backoffice:
+                    r = {"ok": False, "motivo": "Solo el equipo de backoffice atiende trámites."}
+                else:
+                    r = await asyncio.to_thread(siniestralidad.marcar_atendido, asesor_id, payload.get("id"), True)
+                await manager.enviar_a_asesor(asesor_id, {"type": "tramite_resultado", "payload": {
+                    "id": payload.get("id"), **r}})
                 await _enviar_tareas(asesor_id)
 
             elif tipo == "plan_atender":

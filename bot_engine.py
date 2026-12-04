@@ -46,7 +46,7 @@ from api_handlers import (
     consulta_carta_rechazada, update_cg_rechazados, alta_usuario_programa,
     afiliacion_iniciar, afiliacion_consulta_ruc, afiliacion_registrar_titular,
     afiliacion_registrar_dependiente, lead_consultas, consulta_agente_ia, sofi_filtro,
-    sofi_sabe_responder,
+    sofi_sabe_responder, formato_autoservicio,
 )
 
 LIMA_TZ = timezone(timedelta(hours=-5))
@@ -98,6 +98,7 @@ API_HANDLERS = {
     "lead_consultas": lead_consultas,
     "consulta_agente_ia": consulta_agente_ia,
     "sofi_filtro": sofi_filtro,
+    "formato_autoservicio": formato_autoservicio,
 }
 
 
@@ -663,6 +664,9 @@ def _avanzar(cur, conversacion_id: int, nodo_actual: str, variables: dict) -> li
                 eventos.extend(eventos_archivo)
             else:
                 resultado = handler(parametros, variables) if handler else {"status": 500, "response": {}}
+                if accion_config.get("api") == "formato_autoservicio" and (resultado.get("response") or {}).get("ok"):
+                    # Trámite pedido por el cliente: main.py lo asigna al backoffice (mismo aviso que el plan de salud).
+                    eventos.append({"type": "_plan_solicitud", "payload": {}})
             variables[accion_config["variable_respuesta"]] = resultado
             if (accion_config.get("api") == "validar_sms_otp" and resultado.get("status") == 200
                     and variables.get("OTP_METODO") == "sin_verificar"):
@@ -1796,6 +1800,20 @@ def _recibir_entrada_usuario_arbol(conversacion_id: int, texto: str = None,
                                      "(ejemplo: 987654321)."}}]
                     # Sin código de país (9 dígitos) se le agrega "51", igual que hacía el flujo de WhatsApp.
                     valor = "51" + valor_recortado if len(valor_recortado) == 9 else valor_recortado
+
+                # Código de contrato OPCIONAL (Trámites Administrativos > Reporte de Siniestralidad): si la persona no
+                # lo recuerda escribe "omitir" (o "no", "no recuerdo"...) y sigue sin él.
+                if tipo_campo == "contrato_opcional":
+                    valor = (valor or "").strip()
+                    if re.fullmatch(r"(?i)(omitir|omito|no|no lo s[eé]|no s[eé]|no recuerdo|no lo recuerdo|"
+                                    r"no me acuerdo|ninguno|saltar|-)\.?", valor):
+                        valor = ""
+                    elif not re.fullmatch(r"[A-Za-z0-9 /\-.]{1,30}", valor):
+                        return [{"type": "mensaje_bot", "payload": {
+                            "texto": "Ese código no parece válido. Usa solo letras, números, guiones o barras "
+                                     "(máximo 30 caracteres). Si no lo recuerdas, escribe *omitir*."}}]
+                    else:
+                        valor = valor.upper()
 
                 # Número corto (ej. el número de un registro de una lista,
                 # como "3" o "12" — NO un celular): también deja solo dígitos,

@@ -81,6 +81,8 @@ FORMATOS = {
     "DESAFILIACION": {"titulo": "Solicitud de desafiliación", "corto": "Desafiliación",
                       "vigencia_horas": 48, "archivo": "Solicitud_desafiliacion"},
 }
+FORMATOS_AUTOSERVICIO = ("SINIESTRALIDAD", "LATENCIA")   # los que el cliente puede pedir solo (widget)
+MAX_AUTOSERVICIO_DIA = 5       # enlaces por autoservicio por conversación (y por correo) cada 24 horas
 MAX_DESAFILIAR = 5             # usuarios que el cliente puede indicar en una solicitud de desafiliación
 # Reembolso: documentos del checklist según el tipo de reembolso (fotos o PDF). Catálogo y reglas: reembolso_reglas.py
 CATEGORIAS_ADJUNTO = {k: (v["etiqueta"], v["maximo"]) for k, v in reglas.DOCUMENTOS.items()}
@@ -259,6 +261,9 @@ def crear_solicitud(conversacion_id: int | None, asesor_id: int, datos: dict) ->
     menú «Formatos» (sin conversación abierta): solo por correo."""
     datos = datos if isinstance(datos, dict) else {}
     formato = formato_de(datos.get("formato"))
+    # Autoservicio: lo inicia el cliente desde el widget (Trámites Administrativos). No hay asesor (asesor_id NULL) y
+    # el contrato es opcional en siniestralidad (el cliente puede no recordarlo).
+    autoservicio = asesor_id is None
     por_correo = bool(datos.get("por_correo"))
     por_chat = bool(datos.get("por_chat"))
     if not por_correo and not por_chat:
@@ -273,7 +278,7 @@ def crear_solicitud(conversacion_id: int | None, asesor_id: int, datos: dict) ->
     if por_correo and not correo:
         return {"ok": False, "motivo": "Escribe el correo del cliente."}
     contrato = _mayus(datos.get("contrato"), 30)
-    if formato == "SINIESTRALIDAD" and not _RE_CONTRATO.match(contrato or ""):
+    if formato == "SINIESTRALIDAD" and not autoservicio and not _RE_CONTRATO.match(contrato or ""):
         return {"ok": False, "motivo": "Escribe el N° de contrato (letras, números, - o /)."}
     if formato == "DESAFILIACION" and not _RE_CONTRATO.match(contrato or ""):
         return {"ok": False, "motivo": "Escribe el N° de contrato (letras, números, - o /)."}
@@ -300,12 +305,26 @@ def crear_solicitud(conversacion_id: int | None, asesor_id: int, datos: dict) ->
         if not celular:
             return {"ok": False, "motivo": "El celular no es válido (9 dígitos, empieza con 9)."}
 
+    if autoservicio and formato not in FORMATOS_AUTOSERVICIO:
+        return {"ok": False, "motivo": "Ese trámite no está disponible por autoservicio."}
     token = secrets.token_urlsafe(18)
     ahora = datetime.now(LIMA_TZ)
     vence = ahora + timedelta(hours=FORMATOS[formato]["vigencia_horas"])
     conn = get_connection()
     try:
         with conn.cursor() as cur:
+            if autoservicio:
+                # Freno contra abuso del correo: pocos envíos por conversación y por correo en 24 horas.
+                cur.execute("""SELECT COUNT(*) FILTER (WHERE conversacion_id IS NOT DISTINCT FROM %s),
+                                      COUNT(*) FILTER (WHERE lower(correo) = %s)
+                               FROM solicitudes_siniestralidad
+                               WHERE asesor_id IS NULL AND creado_en >= %s""",
+                            (conversacion_id, correo, ahora - timedelta(hours=24)))
+                por_conv, por_mail = cur.fetchone()
+                if por_conv >= MAX_AUTOSERVICIO_DIA or por_mail >= MAX_AUTOSERVICIO_DIA:
+                    conn.rollback()
+                    return {"ok": False, "motivo": "Ya enviamos varios enlaces hoy. Revisa tu correo (también spam) "
+                                                   "o habla con un asesor."}
             # Un enlace vigente por conversación y formato: el anterior (sin firmar) se anula. Sin conversación
             # (menú «Formatos»): por correo del cliente y formato.
             if conversacion_id is not None:
@@ -536,6 +555,334 @@ def buscar_firmados(texto) -> dict:
     etiqueta = {"correo": "correo", "celular": "celular", "documento": "documento"}[tipo]
     logger.info("siniestralidad: búsqueda de formatos firmados por %s -> %s resultado(s)", etiqueta, len(resultados))
     return {"ok": True, "criterio": etiqueta, "valor": valor, "resultados": resultados}
+
+
+ESTADOS_SEGUIMIENTO = ("pendiente", "abierto", "firmado", "atendido", "vencido", "anulado")
+
+
+def _estado_seguimiento(estado, vence, atendido, ahora) -> str:
+    """Estado que ve el personal: pendiente por firmar, abierto (sin firmar), firmado, atendido, vencido o anulado."""
+    if estado == "firmado":
+        return "atendido" if atendido else "firmado"
+    if estado == "anulado":
+        return "anulado"
+    if vence and vence < ahora:
+        return "vencido"
+    return "abierto" if estado == "abierto" else "pendiente"
+
+
+def listar_seguimiento(estado: str = "", formato: str = "", origen: str = "", q: str = "", dias: int = 30,
+                       limite: int = 200) -> dict:
+    """Últimos formatos enviados (por asesores y por autoservicio) con su estado. Para la vista «Seguimiento»."""
+    estado = (estado or "").strip().lower()
+    formato = (formato or "").strip().upper()
+    origen = (origen or "").strip().lower()
+    q = _limpio(q, 80)
+    try:
+        dias = max(1, min(int(dias), 365))
+    except (TypeError, ValueError):
+        dias = 30
+    limite = max(1, min(int(limite or 200), 500))
+    cond, params = ["s.creado_en >= now() - make_interval(days => %s)"], [dias]
+    if formato in FORMATOS:
+        cond.append("s.formato = %s")
+        params.append(formato)
+    if origen == "cliente":
+        cond.append("s.asesor_id IS NULL")
+    elif origen == "asesor":
+        cond.append("s.asesor_id IS NOT NULL")
+    if q:
+        like = "%" + q.lower().replace("%", "").replace("_", "") + "%"
+        digitos = re.sub(r"\D", "", q)
+        extra = ["lower(COALESCE(s.nombre, '')) LIKE %s", "lower(COALESCE(s.correo, '')) LIKE %s",
+                 "lower(COALESCE(s.contrato, '')) LIKE %s", "lower(COALESCE(s.datos->>'nombre', '')) LIKE %s"]
+        params += [like, like, like, like]
+        if digitos:
+            extra += ["COALESCE(s.n_documento, '') = %s", "right(COALESCE(s.celular, ''), 9) = %s"]
+            params += [digitos, digitos[-9:]]
+        cond.append("(" + " OR ".join(extra) + ")")
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"""SELECT s.id, s.formato, s.nombre, s.n_documento, s.contrato, s.correo, s.celular, s.estado,
+                                   s.creado_en, s.vence_en, s.abierto_en, s.firmado_en, s.ruta_pdf, s.datos,
+                                   s.asesor_id, COALESCE(a.nombre_display, a.nombre), s.conversacion_id, s.correo_ok,
+                                   s.atendido_en, COALESCE(t.nombre_display, t.nombre), COALESCE(b.nombre_display, b.nombre)
+                            FROM solicitudes_siniestralidad s
+                            LEFT JOIN asesores a ON a.id = s.asesor_id
+                            LEFT JOIN asesores t ON t.id = s.atendido_por
+                            LEFT JOIN asesores b ON b.id = s.bo_asesor_id
+                            WHERE {' AND '.join(cond)}
+                            ORDER BY s.creado_en DESC LIMIT 1000""", params)
+            filas = cur.fetchall()
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        if _falta_migracion(e) or "atendido" in str(e) or "bo_asesor" in str(e) or "celular" in str(e):
+            return {"ok": False, "motivo": "Falta ejecutar migracion_tramites_autoservicio.sql (y migracion_tramites_backoffice.sql)."}
+        logger.exception("siniestralidad: no se pudo listar el seguimiento")
+        return {"ok": False, "motivo": "No se pudo cargar el seguimiento. Intenta de nuevo."}
+    finally:
+        release_connection(conn)
+    ahora = datetime.now(LIMA_TZ)
+    conteo = {e: 0 for e in ESTADOS_SEGUIMIENTO}
+    items = []
+    for (sid, fmt, nombre, ndoc, contrato, correo, celular, est, creado, vence, abierto, firmado, ruta, datos, asesor_id,
+         asesor, conv, c_ok, atendido_en, atendido_por, backoffice) in filas:
+        e = _estado_seguimiento(est, vence, atendido_en, ahora)
+        conteo[e] += 1
+        if estado and estado != e:
+            continue
+        d = datos if isinstance(datos, dict) else {}
+        f = formato_de(fmt)
+        items.append({
+            "id": sid, "formato": f, "formato_nombre": FORMATOS[f]["corto"], "estado": e,
+            "nombre": d.get("nombre") or nombre or "", "n_documento": d.get("n_documento") or ndoc or "",
+            "contrato": contrato or "", "correo": d.get("correo") or correo or "", "celular": celular or "",
+            "origen": "asesor" if asesor_id else "cliente", "enviado_por": asesor or "",
+            "creado": _fecha_hora(creado), "vence": _fecha_hora(vence), "abierto": _fecha_hora(abierto),
+            "firmado": _fecha_hora(firmado), "atendido": _fecha_hora(atendido_en), "atendido_por": atendido_por or "",
+            "ruta_pdf": ruta or "", "conversacion_id": conv, "correo_ok": c_ok, "backoffice": backoffice or ""})
+    return {"ok": True, "conteo": conteo, "total": sum(conteo.values()), "resultados": items[:limite],
+            "hay_mas": len(items) > limite}
+
+
+# ---------------------------------------------------------------------------
+# Trámites por autoservicio -> backoffice (misma pestaña «Tareas» que las solicitudes de plan de salud)
+# ---------------------------------------------------------------------------
+CAMPANA_BACKOFFICE = "backoffice"
+# Tarea abierta de un trámite: lo pidió el cliente (sin asesor), no está atendido y sigue vivo (firmado, o con enlace vigente).
+_TRAMITE_ABIERTO = """s.asesor_id IS NULL AND s.atendido_en IS NULL AND s.estado IN ('enviado', 'abierto', 'firmado')
+                      AND (s.estado = 'firmado' OR s.vence_en > now())"""
+
+
+def asignar_tramites_pendientes() -> set:
+    """Asigna los trámites abiertos sin backoffice al asesor de la campaña backoffice conectado (y sin pausa) con menos
+    tareas abiertas (planes + trámites). Devuelve los asesor_id que recibieron alguno, para avisarles."""
+    avisar = set()
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"""SELECT s.id FROM solicitudes_siniestralidad s
+                            WHERE {_TRAMITE_ABIERTO} AND s.bo_asesor_id IS NULL
+                            ORDER BY s.creado_en FOR UPDATE SKIP LOCKED""")
+            pendientes = [r[0] for r in cur.fetchall()]
+            for sid in pendientes:
+                cur.execute("""SELECT a.id
+                               FROM asesores a
+                               JOIN asesor_campanas ac ON ac.asesor_id = a.id
+                               JOIN campanas c ON c.id = ac.campana_id AND c.codigo = %s
+                               JOIN asesor_sesiones se ON se.asesor_id = a.id AND se.desconectado_en IS NULL
+                               WHERE a.activo AND NOT a.en_pausa
+                               GROUP BY a.id
+                               ORDER BY (SELECT count(*) FROM solicitudes_plan t
+                                          WHERE t.asesor_id = a.id AND t.estado IN ('asignada', 'procesando'))
+                                      + (SELECT count(*) FROM solicitudes_siniestralidad t
+                                          WHERE t.bo_asesor_id = a.id AND t.asesor_id IS NULL AND t.atendido_en IS NULL
+                                            AND t.estado IN ('enviado', 'abierto', 'firmado')),
+                                        a.id
+                               LIMIT 1""", (CAMPANA_BACKOFFICE,))
+                fila = cur.fetchone()
+                if not fila:
+                    break
+                cur.execute("""UPDATE solicitudes_siniestralidad SET bo_asesor_id = %s, bo_asignado_en = now()
+                               WHERE id = %s""", (fila[0], sid))
+                avisar.add(fila[0])
+        conn.commit()
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        if not (_falta_migracion(e) or "bo_asesor" in str(e)):
+            logger.exception("siniestralidad: no se pudieron asignar los trámites al backoffice")
+    finally:
+        release_connection(conn)
+    return avisar
+
+
+def tramites_de_asesor(asesor_id: int) -> list:
+    """Trámites abiertos de un asesor de backoffice. 'por_atender' = ya firmó el cliente; si no, 'esperando firma'."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"""SELECT s.id, s.formato, s.nombre, s.n_documento, s.celular, s.correo, s.contrato, s.estado,
+                                   s.creado_en, s.vence_en, s.firmado_en, s.ruta_pdf, s.conversacion_id, s.datos
+                            FROM solicitudes_siniestralidad s
+                            WHERE s.bo_asesor_id = %s AND {_TRAMITE_ABIERTO}
+                            ORDER BY (s.estado <> 'firmado'), COALESCE(s.firmado_en, s.creado_en)""", (asesor_id,))
+            filas = cur.fetchall()
+        conn.rollback()
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        if not (_falta_migracion(e) or "bo_asesor" in str(e)):
+            logger.exception("siniestralidad: no se pudieron leer los trámites del asesor")
+        return []
+    finally:
+        release_connection(conn)
+    resultado = []
+    for sid, fmt, nombre, ndoc, cel, correo, contrato, est, creado, vence, firmado, ruta, conv, datos in filas:
+        d = datos if isinstance(datos, dict) else {}
+        f = formato_de(fmt)
+        resultado.append({
+            "id": sid, "formato": f, "formato_nombre": FORMATOS[f]["corto"], "titulo": FORMATOS[f]["titulo"],
+            "estado": "por_atender" if est == "firmado" else ("abierto" if est == "abierto" else "esperando"),
+            "nombre": d.get("nombre") or nombre or "", "n_documento": d.get("n_documento") or ndoc or "",
+            "celular": cel or "", "correo": d.get("correo") or correo or "", "contrato": contrato or "",
+            "creado_en": creado.isoformat() if creado else None, "vence_en": vence.isoformat() if vence else None,
+            "firmado_en": firmado.isoformat() if firmado else None, "ruta_pdf": ruta or "", "conversacion_id": conv})
+    return resultado
+
+
+def asesor_backoffice_de(sid) -> int | None:
+    """Asesor de backoffice al que está asignado un trámite (para avisarle cuando el cliente firma)."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT bo_asesor_id FROM solicitudes_siniestralidad WHERE id = %s", (sid,))
+            fila = cur.fetchone()
+        conn.rollback()
+        return fila[0] if fila else None
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        return None
+    finally:
+        release_connection(conn)
+
+
+def _minutos(delta) -> int | None:
+    return int(delta.total_seconds() // 60) if delta is not None else None
+
+
+def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
+    """Resumen para el supervisor: cuántos trámites faltan por atender, cuántos se atendieron y quién los lleva.
+    Lo pendiente (esperando firma, por atender, sin asignar) cuenta TODO lo que está abierto, sin importar la fecha;
+    solicitados, atendidos, vencidos y anulados cuentan lo del periodo. origen: 'cliente' (autoservicio, backoffice)
+    o 'todos' (incluye lo enviado por asesores)."""
+    try:
+        dias = max(1, min(int(dias), 365))
+    except (TypeError, ValueError):
+        dias = 7
+    solo_cliente = (origen or "cliente").lower() != "todos"
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(f"""SELECT s.id, s.formato, s.estado, s.creado_en, s.vence_en, s.firmado_en, s.atendido_en,
+                                   s.nombre, s.datos->>'nombre', s.asesor_id, s.bo_asesor_id, s.atendido_por,
+                                   COALESCE(b.nombre_display, b.nombre), COALESCE(t.nombre_display, t.nombre)
+                            FROM solicitudes_siniestralidad s
+                            LEFT JOIN asesores b ON b.id = s.bo_asesor_id
+                            LEFT JOIN asesores t ON t.id = s.atendido_por
+                            WHERE {'s.asesor_id IS NULL AND' if solo_cliente else ''}
+                                  (s.creado_en >= now() - make_interval(days => %s)
+                                   OR (s.estado IN ('enviado', 'abierto', 'firmado') AND s.atendido_en IS NULL))
+                            ORDER BY s.creado_en""", (dias,))
+            filas = cur.fetchall()
+        conn.rollback()
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        if _falta_migracion(e) or "atendido" in str(e) or "bo_asesor" in str(e):
+            return {"ok": False, "motivo": "Falta ejecutar migracion_tramites_autoservicio.sql y migracion_tramites_backoffice.sql."}
+        logger.exception("siniestralidad: no se pudo armar el resumen de trámites")
+        return {"ok": False, "motivo": "No se pudo cargar el resumen. Intenta de nuevo."}
+    finally:
+        release_connection(conn)
+
+    ahora = datetime.now(LIMA_TZ)
+    desde = ahora - timedelta(days=dias)
+    tot = {"esperando_firma": 0, "por_atender": 0, "sin_asignar": 0, "solicitados": 0, "firmados": 0, "atendidos": 0,
+           "vencidos": 0, "anulados": 0}
+    por_formato, por_asesor, por_dia, espera, tiempos, antiguos = {}, {}, {}, [], [], []
+
+    def _fmt(f):
+        return por_formato.setdefault(f, {"formato": f, "formato_nombre": FORMATOS[f]["corto"], "esperando_firma": 0,
+                                          "por_atender": 0, "atendidos": 0})
+
+    def _aso(nombre):
+        return por_asesor.setdefault(nombre, {"asesor": nombre, "por_atender": 0, "esperando_firma": 0, "atendidos": 0,
+                                              "tiempos": []})
+
+    def _dia(d):
+        return por_dia.setdefault(d.astimezone(LIMA_TZ).strftime("%Y-%m-%d"),
+                                  {"solicitados": 0, "firmados": 0, "atendidos": 0})
+
+    for (sid, fmt, est, creado, vence, firmado, atendido, nombre, nombre_d, asesor_id, bo_id, at_por, bo_nombre,
+         at_nombre) in filas:
+        f = formato_de(fmt)
+        e = _estado_seguimiento(est, vence, atendido, ahora)
+        en_periodo = creado >= desde
+        if en_periodo:
+            tot["solicitados"] += 1
+            _dia(creado)["solicitados"] += 1
+            if e == "vencido": tot["vencidos"] += 1
+            if e == "anulado": tot["anulados"] += 1
+        if firmado and firmado >= desde:
+            tot["firmados"] += 1
+            _dia(firmado)["firmados"] += 1
+        if e in ("pendiente", "abierto"):
+            tot["esperando_firma"] += 1
+            _fmt(f)["esperando_firma"] += 1
+            if bo_nombre: _aso(bo_nombre)["esperando_firma"] += 1
+        elif e == "firmado":
+            tot["por_atender"] += 1
+            _fmt(f)["por_atender"] += 1
+            if bo_nombre: _aso(bo_nombre)["por_atender"] += 1
+            espera.append(ahora - firmado)
+            antiguos.append((firmado, sid, f, nombre_d or nombre or "", bo_nombre or ""))
+        if e in ("pendiente", "abierto", "firmado") and asesor_id is None and bo_id is None:
+            tot["sin_asignar"] += 1
+        if e == "atendido" and atendido and atendido >= desde:
+            tot["atendidos"] += 1
+            _fmt(f)["atendidos"] += 1
+            _dia(atendido)["atendidos"] += 1
+            quien = at_nombre or bo_nombre
+            if quien:
+                _aso(quien)["atendidos"] += 1
+                if firmado: _aso(quien)["tiempos"].append(atendido - firmado)
+            if firmado: tiempos.append(atendido - firmado)
+
+    antiguos.sort(key=lambda x: x[0])
+    asesores = []
+    for a in por_asesor.values():
+        t = a.pop("tiempos")
+        a["tiempo_medio_min"] = _minutos(sum(t, timedelta()) / len(t)) if t else None
+        asesores.append(a)
+    asesores.sort(key=lambda a: (-(a["por_atender"] + a["esperando_firma"]), -a["atendidos"], a["asesor"]))
+    dias_lista = []
+    for i in range(min(dias, 31) - 1, -1, -1):
+        d = (ahora - timedelta(days=i)).strftime("%Y-%m-%d")
+        dias_lista.append({"dia": d, **por_dia.get(d, {"solicitados": 0, "firmados": 0, "atendidos": 0})})
+    return {"ok": True, "dias": dias, "origen": "cliente" if solo_cliente else "todos", "totales": tot,
+            "espera_max_min": _minutos(max(espera)) if espera else None,
+            "espera_media_min": _minutos(sum(espera, timedelta()) / len(espera)) if espera else None,
+            "tiempo_atencion_medio_min": _minutos(sum(tiempos, timedelta()) / len(tiempos)) if tiempos else None,
+            "por_formato": sorted(por_formato.values(), key=lambda x: -(x["por_atender"] + x["esperando_firma"] + x["atendidos"])),
+            "por_asesor": asesores, "por_dia": dias_lista,
+            "mas_antiguos": [{"id": i, "formato_nombre": FORMATOS[f]["corto"], "nombre": n, "asesor": a,
+                              "espera_min": _minutos(ahora - fi)} for fi, i, f, n, a in antiguos[:10]]}
+
+
+def marcar_atendido(staff_id: int, sid, atendido: bool = True) -> dict:
+    """Marca (o desmarca) como atendido un formato ya firmado. Lo puede hacer cualquier asesor o supervisor."""
+    try:
+        sid = int(sid)
+    except (TypeError, ValueError):
+        return {"ok": False, "motivo": "Formato no válido."}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            if atendido:
+                cur.execute("""UPDATE solicitudes_siniestralidad SET atendido_en = now(), atendido_por = %s
+                               WHERE id = %s AND estado = 'firmado'""", (staff_id, sid))
+            else:
+                cur.execute("""UPDATE solicitudes_siniestralidad SET atendido_en = NULL, atendido_por = NULL
+                               WHERE id = %s AND estado = 'firmado'""", (sid,))
+            ok = cur.rowcount > 0
+        conn.commit()
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        logger.exception("siniestralidad: no se pudo marcar como atendido (solicitud %s)", sid)
+        return {"ok": False, "motivo": "No se pudo actualizar. ¿Ya ejecutaste migracion_tramites_autoservicio.sql?"}
+    finally:
+        release_connection(conn)
+    return {"ok": ok, "motivo": "" if ok else "Solo se puede marcar un formato que ya está firmado."}
 
 
 def anular(asesor_id: int, sid) -> bool:
@@ -1184,8 +1531,11 @@ def _validar_formulario(f: dict, formato: str = "SINIESTRALIDAD") -> tuple[dict 
             return None, "Agrega al menos un dependiente o desmarca la opción."
     if not f.get("acepta"):
         return None, "Debes aceptar la autorización para continuar."
+    contrato = _mayus(f.get("contrato"), 30)
+    if contrato and not _RE_CONTRATO.match(contrato):
+        return None, "El N° de contrato no es válido (letras, números, - o /). Si no lo recuerdas, déjalo en blanco."
     return {"ciudad": ciudad, "nombre": nombre, "tipo_documento": tipo, "n_documento": n_doc, "correo": correo,
-            "parentesco": parentesco, "dependientes": dependientes}, ""
+            "parentesco": parentesco, "dependientes": dependientes, "contrato": contrato}, ""
 
 
 def _texto(valor, minimo=3, maximo=200) -> str | None:
@@ -1421,6 +1771,10 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
             return {"status": 400, "body": {"ok": False, "motivo": "Esta solicitud no tiene periodo o incremento. "
                                                                     "Pide a tu asesor un enlace nuevo."}}
         datos = dict(datos, periodo=fijos["periodo"], incremento=fijos["incremento"])
+    # Contrato: el del enlace; si el cliente lo pidió por autoservicio sin indicarlo, el que escriba al firmar (opcional).
+    contrato_final = (sol["contrato"] or "").strip() or (datos.get("contrato") or "")
+    cierre_cliente = ("Tu asesor continuará con tu atención." if sol["asesor_id"]
+                      else "Nuestro equipo la revisará y te contactará si necesita algo más.")
     if not _validar_firma(firma_png):
         return {"status": 400, "body": {"ok": False, "motivo": "Dibuja tu firma en el recuadro."}}
     if not sol["ruta_dni_anverso"]:
@@ -1457,7 +1811,7 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
         elif formato == "DESAFILIACION":
             pdf = _pdf_desafiliacion(datos, sol["contrato"] or "", firma_png, fotos, ahora, sol["id"])
         else:
-            pdf = generar_pdf(datos, sol["contrato"], firma_png, fotos, ahora, sol["id"])
+            pdf = generar_pdf(datos, contrato_final, firma_png, fotos, ahora, sol["id"])
         ruta_pdf = f"webchat/siniestralidad/{sol['id']}/{uuid.uuid4().hex}.pdf"
         ruta_firma = f"webchat/siniestralidad/{sol['id']}/{uuid.uuid4().hex}.png"
         SUBIR(ruta_firma, firma_png, "image/png")
@@ -1472,7 +1826,7 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
                          if ocr.get("numero") else None)
     titulo = FORMATOS[formato]["titulo"]
     texto_asesor = (f"✍️ {datos['nombre'] or 'El cliente'} firmó la autorización de siniestralidad "
-                    f"(contrato {sol['contrato']})." if formato == "SINIESTRALIDAD" else
+                    f"(contrato {contrato_final or 'no indicado'})." if formato == "SINIESTRALIDAD" else
                     f"✍️ {datos['nombre'] or 'El cliente'} firmó la {titulo.lower()}.")
     if formato == "REEMBOLSO":
         tipos_txt = ", ".join(reglas.TIPOS[t]["titulo"].lower() for t in datos["reembolso"]["tipos"])
@@ -1482,7 +1836,7 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
                              f"({len(resumen_gastos['comprobantes'])} comprobante(s)); el detalle está en la hoja de control "
                              "del PDF.")
     entrega = {"solicitud_id": sol["id"], "conversacion_id": sol["conversacion_id"], "asesor_id": sol["asesor_id"],
-               "ruta_pdf": ruta_pdf, "nombre_pdf": nombre_pdf, "nombre": datos["nombre"], "contrato": sol["contrato"],
+               "ruta_pdf": ruta_pdf, "nombre_pdf": nombre_pdf, "nombre": datos["nombre"], "contrato": contrato_final,
                "n_documento": datos["n_documento"], "dependientes": len(datos.get("dependientes") or []),
                "firmado": _fecha_hora(ahora), "mensaje_id": None, "asesor_actual": None, "estado_conv": None,
                "texto_cliente": None, "alerta": None, "formato": formato,
@@ -1505,10 +1859,11 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
                                                 "motivo": "Este documento ya fue firmado."}}
             cur.execute("""UPDATE solicitudes_siniestralidad
                            SET estado = 'firmado', firmado_en = %s, datos = %s, ruta_pdf = %s, ruta_firma = %s,
-                               ip_firma = %s, agente_firma = %s
+                               ip_firma = %s, agente_firma = %s,
+                               contrato = COALESCE(NULLIF(contrato, ''), NULLIF(%s, ''))
                            WHERE id = %s""",
                         (ahora, json.dumps(datos_guardar, ensure_ascii=False), ruta_pdf, ruta_firma,
-                         (ip or "")[:60], (agente or "")[:300], sol["id"]))
+                         (ip or "")[:60], (agente or "")[:300], contrato_final, sol["id"]))
             if formato == "REEMBOLSO":
                 _guardar_reembolso_tablas(cur, sol["id"], datos, ocr, datos_guardar["ocr_coincide"])
             if sol["conversacion_id"]:
@@ -1526,22 +1881,22 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
                     entrega["mensaje_id"] = cur.fetchone()[0]
                     if formato == "LATENCIA":
                         texto = ("✅ Recibimos tu Declaración Jurada de Latencia firmada. "
-                                 "Tu asesor continuará con tu atención.")
+                                 + cierre_cliente)
                     elif formato == "REEMBOLSO":
                         texto = ("✅ Recibimos tu Solicitud de Reembolso firmada con tus documentos. Una vez que "
                                  f"Sanitas recibe tus documentos completos, el plazo de pago es de "
                                  f"{reglas.PAGO_DIAS_UTILES} días útiles (no aplica sábados, domingos ni feriados). "
                                  "Auditoría Médica podría pedirte más información. "
-                                 "Tu asesor continuará con tu atención.")
+                                 + cierre_cliente)
                     elif formato == "RENOVACION":
                         texto = ("✅ Recibimos tu Constancia de Aceptación de Renovación firmada. "
-                                 "Tu asesor continuará con tu atención.")
+                                 + cierre_cliente)
                     elif formato == "DESAFILIACION":
                         texto = ("✅ Recibimos tu Solicitud de Desafiliación firmada. "
-                                 "Tu asesor continuará con tu atención.")
+                                 + cierre_cliente)
                     else:
                         texto = ("✅ Recibimos tu autorización firmada para la entrega de tu reporte de siniestralidad "
-                                 f"(contrato N° {sol['contrato']}). Tu asesor continuará con tu atención.")
+                                 f"({'contrato N° ' + contrato_final if contrato_final else 'contrato no indicado'}). " + cierre_cliente)
                     cur.execute("""INSERT INTO mensajes (conversacion_id, emisor_tipo, tipo_contenido, contenido, enviado_en)
                                    VALUES (%s, 'bot', 'texto', %s, %s)""", (sol["conversacion_id"], texto, ahora))
                     entrega["texto_cliente"] = texto
@@ -1562,7 +1917,8 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
         release_connection(conn)
     logger.info("siniestralidad: solicitud %s (%s) firmada (conversación %s)", sol["id"], formato,
                 sol["conversacion_id"])
-    return {"status": 200, "body": {"ok": True, "correo": datos.get("correo") or "", "formato": formato},
+    return {"status": 200, "body": {"ok": True, "correo": datos.get("correo") or "", "formato": formato,
+                                    "autoservicio": not sol["asesor_id"]},
             "entrega": entrega}
 
 
@@ -1614,7 +1970,7 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
     h.append(Paragraph(
         f"Yo, {b(datos['nombre'])} identificado/a con documento de identidad {marca['DNI']}&nbsp;DNI, {marca['CE']}&nbsp;CE, "
         f"{marca['OTRO']}&nbsp;Otro N°&nbsp;{b(datos['n_documento'])} solicito a la compañía Sanitas Perú S.A. EPS hacerme "
-        f"entrega de mi reporte de siniestralidad correspondiente al Plan de Salud con contrato N° {b(contrato)}.",
+        f"entrega de mi reporte de siniestralidad correspondiente al Plan de Salud con contrato N° {b(contrato or 'no indicado')}.",
         base))
     h.append(Spacer(1, 8))
     h.append(Paragraph(

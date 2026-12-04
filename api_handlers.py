@@ -1312,3 +1312,51 @@ def validar_sms_otp(parametros: dict, variables: dict) -> dict:
     vigentes = _codigos_vigentes(variables) | ({enviado} if enviado else set())
     valido = bool(ingresado) and ingresado in vigentes
     return {"status": 200 if valido else 400, "response": {"valido": valido}}
+
+
+def formato_autoservicio(parametros: dict, variables: dict) -> dict:
+    """Menú «Trámites Administrativos» del widget (Consultas generales): el cliente pide por sí mismo el formato
+    (reporte de siniestralidad o declaración jurada de latencia). Crea la solicitud SIN asesor y envía el correo con el
+    enlace de firma (el mismo correo de siempre). Con lo que ya sabemos del cliente (nombre, DNI y celular de la
+    conversación) el formato llega prellenado. Devuelve {"status", "response": {"ok", "motivo", "vigencia_horas"}}."""
+    import siniestralidad   # import local: este módulo se carga antes que siniestralidad
+    try:
+        conversacion_id = int(parametros.get("conversacion_id"))
+    except (TypeError, ValueError):
+        return {"status": 400, "response": {"ok": False, "motivo": "No pudimos identificar tu conversación."}}
+    formato = siniestralidad.formato_de(parametros.get("formato"))
+    datos = {"formato": formato, "por_correo": True, "por_chat": False, "correo": parametros.get("correo"),
+             "contrato": parametros.get("contrato") if formato == "SINIESTRALIDAD" else ""}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT u.nombre, u.telefono, u.dni FROM conversaciones c
+                           JOIN usuarios_webchat u ON u.id = c.usuario_id WHERE c.id = %s""", (conversacion_id,))
+            fila = cur.fetchone()
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        fila = None
+    finally:
+        release_connection(conn)
+    if fila:
+        nombre, telefono, dni = fila
+        if nombre and siniestralidad._RE_NOMBRE.match(str(nombre).strip().upper()):
+            datos["nombre"] = str(nombre).strip()
+        if dni and siniestralidad._validar_documento("DNI", dni):
+            datos["tipo_documento"], datos["n_documento"] = "DNI", dni
+        if siniestralidad.celular_9(telefono):
+            datos["celular"] = telefono
+    r = siniestralidad.crear_solicitud(conversacion_id, None, datos)
+    if r.get("ok") and not r.get("correo_ok"):
+        # La solicitud quedó creada pero el correo no salió: el cliente puede reintentar (se anula el enlace anterior).
+        return {"status": 200, "response": {"ok": False, "motivo": "No pudimos enviar el correo. "
+                                            "Revisa que esté bien escrito e inténtalo de nuevo."}}
+    if not r.get("ok"):
+        motivo = r.get("motivo") or "No pudimos enviar el correo."
+        if "aún no está configurado" in motivo:
+            motivo = "Por ahora no podemos enviar el correo. Habla con un asesor para continuar."
+        return {"status": 200, "response": {"ok": False, "motivo": motivo}}
+    logger.info("formato_autoservicio: %s enviado por correo (conversación %s)", formato, conversacion_id)
+    return {"status": 200, "response": {"ok": True, "motivo": "", "formato": formato,
+                                        "vigencia_horas": siniestralidad.FORMATOS[formato]["vigencia_horas"]}}

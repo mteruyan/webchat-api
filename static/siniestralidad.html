@@ -273,8 +273,9 @@ details.reglas li { margin-bottom: 6px; }
       </div>
 
       <div class="bloque-formato" id="datosSINIESTRALIDAD">
-      <label for="inContrato">N° de contrato del plan de salud</label>
-      <input type="text" id="inContrato" readonly>
+      <label for="inContrato" id="lblContrato">N° de contrato del plan de salud</label>
+      <input type="text" id="inContrato" readonly maxlength="30" autocomplete="off">
+      <div class="nota" id="notaContrato" style="display:none;margin:-4px 0 10px">Es opcional: si no lo recuerdas, déjalo en blanco.</div>
 
       <label for="inCorreo">Correo donde recibirás tu reporte</label>
       <input type="email" id="inCorreo" autocomplete="email" maxlength="120" inputmode="email">
@@ -620,6 +621,11 @@ details.reglas li { margin-bottom: 6px; }
     $('inTipo').value = info.tipo_documento === 'CE' ? 'CE' : (formato === 'LATENCIA' ? 'DNI' : (info.tipo_documento || 'DNI'));
     $('inNumero').value = info.n_documento || '';
     $('inContrato').value = info.contrato || '';
+    // Pedido por autoservicio sin contrato: el cliente puede escribirlo (opcional) o dejarlo en blanco.
+    var sinContrato = formato === 'SINIESTRALIDAD' && !info.contrato;
+    $('inContrato').readOnly = !sinContrato;
+    $('lblContrato').textContent = sinContrato ? 'N° de contrato del plan de salud (opcional)' : 'N° de contrato del plan de salud';
+    $('notaContrato').style.display = sinContrato ? 'block' : 'none';
     $('inCorreo').value = info.correo || '';
     $('reCorreo').value = info.correo || '';
     $('reTitNumero').value = info.n_documento || '';
@@ -1097,6 +1103,7 @@ details.reglas li { margin-bottom: 6px; }
     }
     return {
       ciudad: $('inCiudad').value.trim(),
+      contrato: $('inContrato').value.trim(),
       nombre: valor('inNombre'),
       tipo_documento: $('inTipo').value,
       n_documento: $('inNumero').value.trim().replace(/[\s.\-]/g, ''),
@@ -1584,7 +1591,7 @@ details.reglas li { margin-bottom: 6px; }
       '<p>Señores,<br><b>SANITAS PERÚ S.A. EPS PRESENTE.-</b></p>' +
       '<p>Yo, <b>' + esc(d.nombre.toUpperCase()) + '</b> identificado/a con documento de identidad ' + marca('DNI') + ' DNI, ' +
       marca('CE') + ' CE, ' + marca('OTRO') + ' Otro N° <b>' + esc(d.n_documento.toUpperCase()) + '</b> solicito a la compañía Sanitas Perú S.A. EPS ' +
-      'hacerme entrega de mi reporte de siniestralidad correspondiente al Plan de Salud con contrato N° <b>' + esc(info.contrato) + '</b>.</p>' +
+      'hacerme entrega de mi reporte de siniestralidad correspondiente al Plan de Salud con contrato N° <b>' + esc(($('inContrato').value.trim() || info.contrato || 'no indicado').toUpperCase()) + '</b>.</p>' +
       '<p>Asimismo dejo constancia y autorizo la remisión de mi constancia de siniestralidad al correo electrónico <b>' + esc(d.correo.toLowerCase()) +
       '</b> para mantener una copia del mismo por no poder recogerlo de forma física.</p>';
     if (d.con_dependientes && d.dependientes.length) {
@@ -1688,10 +1695,12 @@ details.reglas li { margin-bottom: 6px; }
           $('textoProgreso').textContent = '';
           if (formato === 'SINIESTRALIDAD') {
             $('tituloExito').textContent = '¡Listo! Recibimos tu autorización';
-            $('textoExito').innerHTML = 'Tu asesor ya la tiene y te enviará tu reporte de siniestralidad a <b>' + esc(x.d.correo || datos.correo) + '</b>.';
+            $('textoExito').innerHTML = x.d.autoservicio
+              ? 'Nuestro equipo la revisará y te enviará tu reporte de siniestralidad a <b>' + esc(x.d.correo || datos.correo) + '</b>.'
+              : 'Tu asesor ya la tiene y te enviará tu reporte de siniestralidad a <b>' + esc(x.d.correo || datos.correo) + '</b>.';
           } else if (formato === 'LATENCIA') {
             $('tituloExito').textContent = '¡Listo! Recibimos tu declaración jurada';
-            $('textoExito').textContent = 'Tu asesor ya la tiene y continuará con tu trámite.';
+            $('textoExito').textContent = x.d.autoservicio ? 'Nuestro equipo la revisará y te contactará si necesita algo más.' : 'Tu asesor ya la tiene y continuará con tu trámite.';
           } else if (formato === 'RENOVACION') {
             $('tituloExito').textContent = '¡Listo! Recibimos tu constancia de renovación';
             $('textoExito').textContent = 'Tu asesor ya la tiene y continuará con la renovación de tu contrato.';

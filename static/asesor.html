@@ -283,6 +283,12 @@
   #panel.en-tarea > :not(#tarea) { display: none !important; }
   #tarea { display: none; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--fondo); }
   #panel.en-tarea #tarea { display: flex; }
+  /* Trámite pedido por el cliente desde el widget (Trámites Administrativos): panel de la pestaña Tareas */
+  #panel.en-tramite > :not(#tramite) { display: none !important; }
+  #tramite { display: none; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--fondo); }
+  #panel.en-tramite #tramite { display: flex; }
+  .chip-tarea.esperando { background: #EEF2F6; color: #4A5B70; }
+  .chip-tarea.listo { background: #E3F5EC; color: #197A54; }
   #panel.en-carga > :not(#cargaPlan) { display: none !important; }
   #cargaPlan { display: none; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--fondo); }
   #panel.en-carga #cargaPlan { display: flex; }
@@ -932,6 +938,35 @@ body.sofi.nav-compacta .sofi-nav .nav-usuario a#navSalir:hover { background: rgb
               <div class="tarea-acciones"><button class="rojo" id="btnConfirmarRechazo" type="button">Confirmar</button></div>
             </div>
             <div class="tarea-estado" id="tarEstado"></div>
+          </div>
+        </div>
+      </div>
+      <div id="tramite">
+        <div class="chat-header activa">
+          <div class="avatar">📋</div>
+          <div class="cab-info">
+            <div class="nombre"><span id="tramTitulo">Trámite</span> <span id="tramId"></span></div>
+            <div class="telefono" id="tramCuando"></div>
+          </div>
+          <div class="acciones-conv" style="margin-left:auto">
+            <button class="chico gris" id="btnCerrarTramite" type="button">✕ Cerrar</button>
+          </div>
+        </div>
+        <div class="tarea-cuerpo">
+          <div class="tarea-caja">
+            <div class="tarea-dato">Cliente</div>
+            <div class="tarea-dni" id="tramNombre" style="font-size:18px"></div>
+            <div class="tarea-dato" id="tramDatos"></div>
+            <div class="tarea-aviso" id="tramAviso" style="display:none"></div>
+          </div>
+          <div class="tarea-caja">
+            <h4 id="tramPaso"></h4>
+            <div class="tarea-acciones">
+              <a class="chico gris" id="tramPdf" target="_blank" rel="noopener" style="display:none">📄 Ver formato firmado</a>
+              <button id="btnTramiteAtendido" type="button">✔ Marcar como atendido</button>
+            </div>
+            <div class="ayuda" id="tramAyuda"></div>
+            <div class="tarea-estado" id="tramEstado"></div>
           </div>
         </div>
       </div>
@@ -2670,6 +2705,12 @@ function conectarWs() {
       case 'plan_resultado':
         resultadoPlan(p);
         break;
+      case 'tramite_resultado':
+        resultadoTramite(p);
+        break;
+      case 'tramite_firmado':
+        mostrarAvisoTarea(p.texto || '✅ Un cliente firmó su trámite.');
+        break;
       case 'plan_carga_resultado':
         resultadoCarga(p);
         break;
@@ -4347,19 +4388,24 @@ function desdeHace(iso) {
   const min = Math.max(0, Math.round((Date.now() - new Date(iso).getTime()) / 60000));
   return min < 1 ? 'recién' : min < 60 ? `hace ${min} min` : `hace ${Math.floor(min / 60)} h ${min % 60} min`;
 }
+var tramitesBackoffice = [];   // trámites del autoservicio (pestaña Tareas)
+var tramiteActivoId = null;
 function recibirTareas(p) {
   tareasBackoffice = p.tareas || [];
+  tramitesBackoffice = p.tramites || [];
   const tab = document.getElementById('tabTareas');
   tab.style.display = '';
-  tab.textContent = `📋 Tareas (${tareasBackoffice.length})`;
+  tab.textContent = `📋 Tareas (${tareasBackoffice.length + tramitesBackoffice.length})`;
   document.getElementById('tarCodigos').innerHTML = (p.planes || [])
     .map(x => `<option value="${escapeHtml(x.codigo)}">${escapeHtml(x.nombre || '')}</option>`).join('');
   if (tareaActivaId && !tareasBackoffice.some(t => String(t.id) === String(tareaActivaId))) salirTarea();
   else if (tareaActivaId) pintarTarea();
+  if (tramiteActivoId && !tramitesBackoffice.some(t => String(t.id) === String(tramiteActivoId))) salirTramite();
+  else if (tramiteActivoId) pintarTramite();
   if (pestanaActual === 'tareas') renderLista();
 }
 function renderListaTareas(lista, vacio) {
-  vacio.style.display = tareasBackoffice.length ? 'none' : 'block';
+  vacio.style.display = (tareasBackoffice.length || tramitesBackoffice.length) ? 'none' : 'block';
   vacio.textContent = 'No tienes tareas pendientes. 🎉';
   const nuevo = document.createElement('div');
   nuevo.className = 'conv-item cargar-plan' + (cargaAbierta ? ' activa' : '');
@@ -4389,6 +4435,72 @@ function renderListaTareas(lista, vacio) {
     div.onclick = () => abrirTarea(t.id);
     lista.appendChild(div);
   });
+  tramitesBackoffice.forEach(t => {
+    const div = document.createElement('div');
+    div.className = 'conv-item' + (String(tramiteActivoId) === String(t.id) ? ' activa' : '');
+    const chip = t.estado === 'por_atender' ? '<span class="chip-tarea listo">✅ Firmado · por atender</span>'
+               : t.estado === 'abierto' ? '<span class="chip-tarea esperando">👀 Abrió el enlace, sin firmar</span>'
+               : '<span class="chip-tarea esperando">⏳ Esperando su firma</span>';
+    div.innerHTML = `
+      <div class="avatar">📋</div>
+      <div class="info">
+        <div class="nombre">${escapeHtml(t.nombre || t.correo || 'Cliente')}</div>
+        <div class="telefono">Trámite · ${escapeHtml(t.formato_nombre)}${t.n_documento ? ' · DNI ' + escapeHtml(t.n_documento) : ''}</div>
+        <div>${chip}</div>
+      </div>
+      <div class="meta-derecha"><div class="ultima-hora">${desdeHace(t.firmado_en || t.creado_en)}</div></div>`;
+    div.onclick = () => abrirTramite(t.id);
+    lista.appendChild(div);
+  });
+}
+// ---- Trámites del autoservicio: el cliente los pidió en el widget; el backoffice los atiende ----------
+function abrirTramite(id) {
+  salirLectura();
+  salirCarga();
+  if (tareaActivaId) salirTarea();
+  tramiteActivoId = String(id);
+  document.getElementById('tramEstado').textContent = '';
+  document.getElementById('tramEstado').className = 'tarea-estado';
+  document.getElementById('panel').classList.add('en-tramite');
+  pintarTramite();
+  renderLista();
+}
+function pintarTramite() {
+  const t = tramitesBackoffice.find(x => String(x.id) === String(tramiteActivoId));
+  if (!t) return;
+  const firmado = t.estado === 'por_atender';
+  document.getElementById('tramTitulo').textContent = t.titulo || t.formato_nombre;
+  document.getElementById('tramId').textContent = '#' + t.id;
+  document.getElementById('tramCuando').textContent = 'Pedido ' + desdeHace(t.creado_en) + ' · ' + formatearFechaHoraCompleta(t.creado_en);
+  document.getElementById('tramNombre').textContent = t.nombre || '(aún sin nombre)';
+  document.getElementById('tramDatos').textContent = [t.n_documento ? 'DNI ' + t.n_documento : '', t.celular ? 'Cel. ' + t.celular : '',
+    t.correo, t.contrato ? 'Contrato ' + t.contrato : (t.formato === 'SINIESTRALIDAD' ? 'Contrato no indicado' : '')].filter(Boolean).join(' · ');
+  const aviso = document.getElementById('tramAviso');
+  aviso.style.display = firmado ? 'none' : '';
+  aviso.textContent = firmado ? '' : '⏳ El cliente recibió el correo y aún no firma. Cuando lo haga, esta tarea te avisará y podrás atenderla.';
+  document.getElementById('tramPaso').textContent = firmado ? 'El cliente ya firmó: revisa el formato y atiéndelo' : 'Esperando la firma del cliente';
+  const pdf = document.getElementById('tramPdf');
+  if (firmado && t.ruta_pdf) { pdf.href = urlArchivo(t.ruta_pdf); pdf.style.display = ''; } else pdf.style.display = 'none';
+  document.getElementById('btnTramiteAtendido').disabled = !firmado;
+  document.getElementById('tramAyuda').textContent = firmado
+    ? 'Al marcarlo como atendido sale de tus tareas y queda registrado para el supervisor.'
+    : 'Vence ' + formatearFechaHoraCompleta(t.vence_en) + '. Si vence sin firma, la tarea se retira sola.';
+}
+function salirTramite() {
+  tramiteActivoId = null;
+  document.getElementById('panel').classList.remove('en-tramite');
+}
+document.getElementById('btnCerrarTramite').onclick = () => { salirTramite(); renderLista(); };
+document.getElementById('btnTramiteAtendido').onclick = () => {
+  if (!ws || ws.readyState !== WebSocket.OPEN) { document.getElementById('tramEstado').textContent = '⚠️ Sin conexión. Intenta de nuevo.'; return; }
+  document.getElementById('btnTramiteAtendido').disabled = true;
+  ws.send(JSON.stringify({ type: 'tramite_atender', payload: { id: Number(tramiteActivoId) } }));
+};
+function resultadoTramite(p) {
+  if (p.ok) { mostrarAvisoTarea('✅ Trámite marcado como atendido.'); salirTramite(); renderLista(); return; }
+  const est = document.getElementById('tramEstado');
+  est.className = 'tarea-estado error'; est.textContent = '⚠️ ' + (p.motivo || 'No se pudo marcar como atendido.');
+  pintarTramite();
 }
 // Sube uno o varios PDF de planes al bucket (uno por uno) y devuelve sus rutas.
 async function subirPdfsPlan(archivos, est) {
@@ -4409,6 +4521,7 @@ function infoPdfs(input, destino) {
 }
 function abrirTarea(id) {
   salirLectura();
+  salirTramite();
   salirCarga();   // si estaba abierto "Cargar un plan", su panel tapaba la tarea
   tareaActivaId = String(id);
   document.getElementById('tarPdf').value = '';
@@ -4440,6 +4553,7 @@ function pintarTarea() {
   else if (t.error) { est.className = 'tarea-estado error'; est.textContent = '⚠️ ' + t.error; }
 }
 function salirTarea() {
+  salirTramite();   // abrir una conversación, una lectura o una tarea también cierra el panel del trámite
   tareaActivaId = null;
   document.getElementById('panel').classList.remove('en-tarea');
   salirCarga();   // abrir una conversación, una lectura o una tarea también cierra el panel de carga
@@ -4552,7 +4666,7 @@ var cargaAbierta = false;   // var: se usa desde salirTarea() y la lista, defini
 var cargasPlan = [];   // {ref, archivo, dnis, estado: 'procesando'|'ok'|'error', texto}
 function abrirCarga() {
   salirLectura();
-  if (tareaActivaId) salirTarea();
+  if (tareaActivaId || tramiteActivoId) salirTarea();
   cargaAbierta = true;
   document.getElementById('panel').classList.add('en-carga');
   pintarCargas();

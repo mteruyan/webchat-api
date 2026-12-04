@@ -1843,6 +1843,7 @@
     compra_sctr: "Compra de SCTR",
     consultas_generales: "Consultas generales",
     contratar_eps: "Contratar una EPS",
+    programas_salud: "Programas de Salud (Inscripción)",
   };
   let intencionPendiente = null;
   const etiquetasIntencion = Object.assign({}, INTENCIONES);

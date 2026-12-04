@@ -276,10 +276,47 @@
     }
   }
 
+  // ---------------------------------------------------------------- Seguimiento de formatos
+  // Vista aparte (formatos_seguimiento.js, se descarga al abrirla): últimos formatos enviados y su estado
+  // (pendiente por firmar, firmado, atendido...), incluidos los que el cliente pide solo desde el widget.
+  var moduloSeg = null;
+  function abrirSeguimiento() {
+    if (window.abrirSeguimientoFormatos) { window.abrirSeguimientoFormatos(); return; }
+    if (moduloSeg) return;
+    moduloSeg = document.createElement('script');
+    moduloSeg.src = '/static/formatos_seguimiento.js';
+    moduloSeg.onload = function () { moduloSeg = null; if (window.abrirSeguimientoFormatos) window.abrirSeguimientoFormatos(); };
+    moduloSeg.onerror = function () { moduloSeg = null; alert('No se pudo cargar el seguimiento de formatos. Actualiza la página e intenta de nuevo.'); };
+    document.head.appendChild(moduloSeg);
+  }
+
+  function agregarBotonSeguimiento(b2) {
+    if (!b2 || $('btnSeguimientoFormatos')) return;
+    var estilo = document.createElement('style');
+    estilo.textContent = 'body.sofi #barraConectado #btnSeguimientoFormatos { display: none !important; }';
+    document.head.appendChild(estilo);
+    var b = document.createElement('button');
+    b.className = b2.className; b.id = 'btnSeguimientoFormatos'; b.type = 'button';
+    b.title = 'Ver los últimos formatos enviados y su estado (pendiente por firmar, firmado, atendido...)';
+    b.textContent = '📊 Seguimiento';
+    b.onclick = abrirSeguimiento;
+    b2.parentNode.insertBefore(b, b2.nextSibling);
+    var enlace = document.querySelector('.sofi-nav [data-click="btnFormatosBuscar"]');
+    if (enlace) {
+      var n = enlace.cloneNode(true);
+      n.removeAttribute('data-click');
+      var rotulo = n.querySelector('span');
+      if (rotulo) rotulo.textContent = 'Seguimiento de formatos';
+      n.addEventListener('click', function (e) { e.preventDefault(); abrirSeguimiento(); });
+      enlace.parentNode.insertBefore(n, enlace.nextSibling);
+    }
+  }
+
   function iniciar() {
     var b1 = $('btnFormatosEnviar'), b2 = $('btnFormatosBuscar');
     if (b1) b1.onclick = abrirEnvio;
     if (b2) b2.onclick = abrirBusqueda;
+    agregarBotonSeguimiento(b2);
     agregarBotonDocumentacion(b2);
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', iniciar); else iniciar();
