@@ -11,6 +11,8 @@
   var FORMATOS = [
     ['SINIESTRALIDAD', 'Autorización de siniestralidad', 48,
       'El cliente sube la foto de su DNI, completa sus datos (y los de sus dependientes menores, si quiere) y firma.'],
+    ['AFILIACION', 'Constancia de afiliación', 48,
+      'El cliente sube la foto de su DNI, completa sus datos (y los de sus dependientes menores, si quiere) y firma. Luego subes la constancia desde Tareas y se le envía por correo.'],
     ['LATENCIA', 'Declaración jurada de latencia', 48,
       'El cliente sube la foto de su DNI, indica su domicilio, su último empleador, la fecha de cese y sus aportes a EsSalud, y firma.'],
     ['RENOVACION', 'Constancia de renovación de contrato', 48,
@@ -92,7 +94,7 @@
     var f = FORMATOS.filter(function (x) { return x[0] === cod; })[0];
     $('fmAyuda').textContent = f[3];
     $('fmVigencia').textContent = f[2];
-    $('fmCajaContrato').style.display = (cod === 'SINIESTRALIDAD' || cod === 'DESAFILIACION' || cod === 'RENOVACION') ? '' : 'none';
+    $('fmCajaContrato').style.display = (cod === 'SINIESTRALIDAD' || cod === 'AFILIACION' || cod === 'DESAFILIACION' || cod === 'RENOVACION') ? '' : 'none';
     $('fmContratoObl').style.display = cod === 'RENOVACION' ? 'none' : '';
     $('fmContratoOpc').style.display = cod === 'RENOVACION' ? '' : 'none';
     $('fmCajaRenovacion').style.display = cod === 'RENOVACION' ? 'flex' : 'none';
@@ -108,7 +110,7 @@
     var celular = $('fmCelular').value.replace(/\D/g, '');
     var error = function (m) { estado.style.color = '#C0392B'; estado.textContent = m; };
     if (!RE_CORREO.test(correo)) return error('Escribe un correo válido.');
-    if ((cod === 'SINIESTRALIDAD' || cod === 'DESAFILIACION') && !contrato) return error('Escribe el N° de contrato.');
+    if ((cod === 'SINIESTRALIDAD' || cod === 'AFILIACION' || cod === 'DESAFILIACION') && !contrato) return error('Escribe el N° de contrato.');
     if (cod === 'RENOVACION') {
       if (!/^\d{4}$/.test(periodo)) return error('Indica el periodo (año de 4 dígitos, por ejemplo 2027).');
       if (!(Number(incremento) > 0 && Number(incremento) <= 100)) return error('Indica el % de incremento (mayor que 0, por ejemplo 7.5).');

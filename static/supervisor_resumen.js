@@ -74,21 +74,23 @@
     const css = document.createElement("style");
     css.textContent = `
       #panelVacio { display: none !important; }
-      #resumenAsesores { width: 100%; padding: 16px 18px; overflow: auto; align-self: stretch; }
-      #resumenAsesores .ra-hint { color: var(--texto-suave, #5B6B7C); font-size: 13px; margin-bottom: 12px; text-align: center; }
-      #resumenAsesores .ra-barra { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-      #resumenAsesores .ra-barra h3 { margin: 0; font-size: 15px; color: var(--texto, #1A2B3C); flex: 1; }
-      #resumenAsesores select { padding: 6px 10px; border: 1px solid var(--borde, #E1E8EF); border-radius: 8px; font: inherit; font-size: 13px; background: #fff; }
-      #resumenAsesores table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--borde, #E1E8EF); border-radius: 10px; overflow: hidden; font-size: 13px; }
-      #resumenAsesores th { background: var(--fondo, #F7F9FB); color: var(--texto-suave, #5B6B7C); font-weight: 600; text-align: left; padding: 9px 12px; white-space: nowrap; border-bottom: 1px solid var(--borde, #E1E8EF); }
-      #resumenAsesores td { padding: 9px 12px; border-bottom: 1px solid var(--borde, #E1E8EF); color: var(--texto, #1A2B3C); }
+      #resumenAsesores { width: 100%; padding: 8px 12px; overflow: auto; align-self: stretch; }
+      #resumenAsesores .ra-hint { color: var(--texto-suave, #5B6B7C); font-size: 12px; margin-bottom: 6px; text-align: center; }
+      #resumenAsesores .ra-barra { display: flex; align-items: center; gap: 10px; margin-bottom: 6px; flex-wrap: wrap; }
+      #resumenAsesores .ra-barra h3 { margin: 0; font-size: 14px; color: var(--texto, #1A2B3C); flex: 1; }
+      #resumenAsesores select { padding: 3px 8px; border: 1px solid var(--borde, #E1E8EF); border-radius: 8px; font: inherit; font-size: 13px; background: #fff; }
+      #resumenAsesores table { width: 100%; border-collapse: collapse; background: #fff; border: 1px solid var(--borde, #E1E8EF); border-radius: 10px; overflow: hidden; font-size: 12px; table-layout: fixed; }
+      #resumenAsesores th { background: var(--fondo, #F7F9FB); color: var(--texto-suave, #5B6B7C); font-weight: 600; text-align: left; padding: 5px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 11.5px; border-bottom: 1px solid var(--borde, #E1E8EF); }
+      #resumenAsesores td { padding: 3px 6px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.25; border-bottom: 1px solid var(--borde, #E1E8EF); color: var(--texto, #1A2B3C); }
       #resumenAsesores td.num, #resumenAsesores th.num { text-align: center; font-variant-numeric: tabular-nums; }
       #resumenAsesores tr:last-child td { border-bottom: none; }
-      #resumenAsesores .ra-badge { display: inline-flex; align-items: center; gap: 6px; padding: 2px 10px; border-radius: 999px; font-size: 12px; font-weight: 600; }
+      #resumenAsesores .ra-badge { display: inline-flex; align-items: center; gap: 4px; padding: 1px 8px; border-radius: 999px; font-size: 11px; white-space: nowrap; font-weight: 600; }
       #resumenAsesores .ra-on { background: #E6F7F1; color: #1B7F5F; }
       #resumenAsesores .ra-pausa { background: #FDF1E0; color: #A8650F; }
       #resumenAsesores .ra-off { background: #EEF1F4; color: #5B6B7C; }
-      #resumenAsesores .ra-vacio { text-align: center; color: var(--texto-suave, #5B6B7C); padding: 24px; }
+      #resumenAsesores .ra-vacio { text-align: center; color: var(--texto-suave, #5B6B7C); padding: 14px; }
+      #resumenAsesores col.c-nom { width: 17%; } #resumenAsesores col.c-est { width: 15%; } #resumenAsesores col.c-n { width: 8.5%; }
+      #resumenAsesores td small { font-size: 10px; }
       #resumenAsesores .ra-total td { font-weight: 700; background: var(--fondo, #F7F9FB); }`;
     document.head.appendChild(css);
     cont = document.createElement("div");
@@ -121,18 +123,21 @@
         return o[estadoDe(x).clave] - o[estadoDe(y).clave] || String(x.nombre_display || "").localeCompare(String(y.nombre_display || ""));
       });
 
-    let totPrin = 0, totPaus = 0, totAten = 0;
+    let totPrin = 0, totPaus = 0, totAten = 0, totTPend = 0, totTAten = 0;
     const filas = lista.map((a) => {
       const e = estadoDe(a), n = conteos(a);
       totPrin += n.principal; totPaus += n.pausadas; totAten += a.atendidas_hoy || 0;
+      totTPend += a.tareas_bo_pendientes || 0; totTAten += a.tareas_bo_atendidas_hoy || 0;
       return `<tr data-asesor="${esc(a.asesor_id)}">
-        <td>${esc(a.nombre_display || "Asesor " + a.asesor_id)}</td>
+        <td title="${esc(a.nombre_display || "")}">${esc(a.nombre_display || "Asesor " + a.asesor_id)}</td>
         <td><span class="ra-badge ra-${e.clave}">${e.clave === "on" ? "🟢" : e.clave === "pausa" ? "⏸️" : "⚪"} ${e.texto}</span></td>
         <td class="num" data-t="conectado">${hms(segundosVivos(a, "segundos_conectado_hoy", a.conectado))}</td>
         <td class="num" data-t="pausado">${hms(segundosVivos(a, "segundos_pausado_hoy", a.conectado && a.en_pausa))}</td>
         <td class="num">${n.principal}</td>
         <td class="num">${n.pausadas}</td>
-        <td class="num">${a.atendidas_hoy || 0}</td></tr>`;
+        <td class="num">${a.atendidas_hoy || 0}</td>
+        <td class="num" title="${a.tareas_bo_esperando_firma ? a.tareas_bo_esperando_firma + ' trámite(s) enviados que el cliente aún no firma' : 'Planes de salud y trámites por atender'}">${a.tareas_bo_pendientes || 0}${a.tareas_bo_esperando_firma ? ` <small style="color:var(--texto-suave,#5B6B7C)">(+${a.tareas_bo_esperando_firma})</small>` : ""}</td>
+        <td class="num">${a.tareas_bo_atendidas_hoy || 0}</td></tr>`;
     }).join("");
 
     c.innerHTML = `
@@ -144,12 +149,15 @@
         </label>
       </div>
       <table>
+        <colgroup><col class="c-nom"><col class="c-est"><col class="c-n"><col class="c-n"><col class="c-n"><col class="c-n"><col class="c-n"><col class="c-n"><col class="c-n"></colgroup>
         <thead><tr>
-          <th>Asesor</th><th>Estado</th><th class="num">Tiempo en línea</th><th class="num">Tiempo pausado</th>
-          <th class="num">Bandeja principal</th><th class="num">Bandeja pausados</th><th class="num">Atendidos</th>
+          <th>Asesor</th><th>Estado</th><th class="num" title="Tiempo en línea hoy">En línea</th><th class="num" title="Tiempo pausado hoy">Pausado</th>
+          <th class="num" title="Bandeja principal">B. princ.</th><th class="num" title="Bandeja pausados">B. paus.</th><th class="num" title="Conversaciones atendidas hoy">Atend.</th>
+          <th class="num" title="Tareas de backoffice (planes de salud y trámites) por atender">BO pend.</th>
+          <th class="num" title="Tareas de backoffice atendidas hoy">BO atend.</th>
         </tr></thead>
-        <tbody>${filas || '<tr><td colspan="7" class="ra-vacio">No hay asesores para mostrar.</td></tr>'}
-          ${lista.length ? `<tr class="ra-total"><td colspan="4">Total</td><td class="num">${totPrin}</td><td class="num">${totPaus}</td><td class="num">${totAten}</td></tr>` : ""}
+        <tbody>${filas || '<tr><td colspan="9" class="ra-vacio">No hay asesores para mostrar.</td></tr>'}
+          ${lista.length ? `<tr class="ra-total"><td colspan="4">Total</td><td class="num">${totPrin}</td><td class="num">${totPaus}</td><td class="num">${totAten}</td><td class="num">${totTPend}</td><td class="num">${totTAten}</td></tr>` : ""}
         </tbody>
       </table>`;
   }

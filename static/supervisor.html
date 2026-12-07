@@ -2437,6 +2437,9 @@ function _pintarTablero() {
         <div>🕒 En línea hoy: <b>${formatearDuracion(a.segundos_conectado_hoy)}</b></div>
         <div>⏸ Pausado hoy: <b>${formatearDuracion(a.segundos_pausado_hoy)}</b></div>
         <div>📨 Atendidas hoy: <b>${a.atendidas_hoy || 0}</b></div>
+        ${(a.tareas_bo_pendientes || a.tareas_bo_atendidas_hoy || a.tareas_bo_esperando_firma || (a.campanas || []).some(c => /backoffice|back office/i.test(c))) ? `
+        <div title="Planes de salud y trámites asignados a este asesor">📋 Tareas BO pendientes: <b>${a.tareas_bo_pendientes || 0}</b>${a.tareas_bo_esperando_firma ? ` <span title="Trámites enviados al cliente que aún no firma">(+${a.tareas_bo_esperando_firma} por firmar)</span>` : ''}</div>
+        <div>✅ Tareas BO atendidas hoy: <b>${a.tareas_bo_atendidas_hoy || 0}</b></div>` : ''}
       </div>
       ${convsHtml}
     `;

@@ -122,7 +122,49 @@ def _estadisticas_dia_por_asesor(cur, asesor_ids=None):
     for asesor_id, cantidad in cur.fetchall():
         resultado.setdefault(asesor_id, {})["atendidas_hoy"] = cantidad
 
+    _sumar_tareas_backoffice(cur, resultado, inicio, asesor_ids)
     return resultado
+
+
+def _sumar_tareas_backoffice(cur, resultado: dict, inicio, asesor_ids=None):
+    """Tareas de backoffice por asesor: pendientes (planes de salud asignados + trámites ya firmados sin atender),
+    trámites esperando la firma del cliente y atendidas HOY. Cada consulta va en su SAVEPOINT: si falta una
+    migración (trámites de backoffice), el tablero sigue funcionando con lo que haya."""
+    filtro_plan = "AND asesor_id = ANY(%(ids)s)" if asesor_ids is not None else ""
+    filtro_tram = "AND bo_asesor_id = ANY(%(ids)s)" if asesor_ids is not None else ""
+    filtro_aten = "AND atendido_por = ANY(%(ids)s)" if asesor_ids is not None else ""
+    params = {"inicio": inicio, "ids": asesor_ids}
+    consultas = (
+        ("tareas_bo_pendientes", f"""SELECT asesor_id, COUNT(*) FROM solicitudes_plan
+                                     WHERE estado IN ('asignada', 'procesando') AND asesor_id IS NOT NULL {filtro_plan}
+                                     GROUP BY asesor_id"""),
+        ("tareas_bo_atendidas_hoy", f"""SELECT asesor_id, COUNT(*) FROM solicitudes_plan
+                                        WHERE estado = 'atendida' AND atendido_en >= %(inicio)s
+                                          AND asesor_id IS NOT NULL {filtro_plan} GROUP BY asesor_id"""),
+        ("tareas_bo_pendientes", f"""SELECT bo_asesor_id, COUNT(*) FROM solicitudes_siniestralidad
+                                     WHERE estado = 'firmado' AND atendido_en IS NULL AND bo_asesor_id IS NOT NULL
+                                       AND (asesor_id IS NULL OR formato = 'AFILIACION') {filtro_tram}
+                                     GROUP BY bo_asesor_id"""),
+        ("tareas_bo_esperando_firma", f"""SELECT bo_asesor_id, COUNT(*) FROM solicitudes_siniestralidad
+                                          WHERE estado IN ('enviado', 'abierto') AND vence_en > now()
+                                            AND atendido_en IS NULL AND bo_asesor_id IS NOT NULL
+                                            AND (asesor_id IS NULL OR formato = 'AFILIACION') {filtro_tram}
+                                          GROUP BY bo_asesor_id"""),
+        ("tareas_bo_atendidas_hoy", f"""SELECT atendido_por, COUNT(*) FROM solicitudes_siniestralidad
+                                        WHERE atendido_en >= %(inicio)s AND atendido_por IS NOT NULL
+                                          AND (asesor_id IS NULL OR formato = 'AFILIACION') {filtro_aten}
+                                        GROUP BY atendido_por"""),
+    )
+    for clave, sql in consultas:
+        try:
+            cur.execute("SAVEPOINT sp_tareas_bo")
+            cur.execute(sql, params)
+            for asesor_id, cantidad in cur.fetchall():
+                d = resultado.setdefault(asesor_id, {})
+                d[clave] = d.get(clave, 0) + int(cantidad)
+            cur.execute("RELEASE SAVEPOINT sp_tareas_bo")
+        except Exception:  # noqa: BLE001
+            cur.execute("ROLLBACK TO SAVEPOINT sp_tareas_bo")
 
 
 def _motivos_pausa_abiertos(cur, asesor_ids):
@@ -154,6 +196,9 @@ def _completar_stats(d: dict, stats: dict):
     d["segundos_conectado_hoy"] = e.get("segundos_conectado", 0)
     d["segundos_pausado_hoy"] = e.get("segundos_pausado", 0)
     d["atendidas_hoy"] = e.get("atendidas_hoy", 0)
+    d["tareas_bo_pendientes"] = e.get("tareas_bo_pendientes", 0)
+    d["tareas_bo_esperando_firma"] = e.get("tareas_bo_esperando_firma", 0)
+    d["tareas_bo_atendidas_hoy"] = e.get("tareas_bo_atendidas_hoy", 0)
 
 
 def _conversaciones_en_cola(cur):

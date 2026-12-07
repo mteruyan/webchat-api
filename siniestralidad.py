@@ -53,8 +53,18 @@ MAX_INTENTOS_DNI = 12
 OCR_TIEMPO_MAX_SEG = 25        # el navegador espera la lectura hasta 35 s
 DANA_CONV = (os.environ.get("DANACONNECT_SINIESTRALIDAD_CONV") or "620852").strip()
 # Nombre del formato que va en el correo (variable FORMATO de la plantilla de Danaconnect)
+# Correo de confirmación al firmar (plantilla 622181: NOMBRE, EMAIL, FORMATO) y correo con el reporte adjunto
+# que envía el backoffice (plantilla 622182: NOMBRE, EMAIL, SUBJECT, ADJUNTO = fileID de Danaconnect).
+DANA_CONV_CONFIRMACION = (os.environ.get("DANACONNECT_CONFIRMACION_CONV") or "622181").strip()
+DANA_CONV_REPORTE = (os.environ.get("DANACONNECT_REPORTE_CONV") or "622182").strip()
+ASUNTO_REPORTE = "Solicitud de Siniestralidad"
+# ADJUNTO: el archivo se sube antes a Danaconnect (file/upload, multipart) y la plantilla recibe su fileID
+# (mismo mecanismo de "inscripción a programas" en sofi-apis). Un base64 no cabe en el campo de la plantilla.
+URL_SUBIDA_DANA = "https://appserv.danaconnect.com/dana/conversation/http/rest/file/upload"
+MAX_REPORTE_BYTES = 10 * 1024 * 1024
 NOMBRE_FORMATO_CORREO = {
     "SINIESTRALIDAD": "Autorización de Siniestralidad",
+    "AFILIACION": "Constancia de Afiliación",
     "LATENCIA": "Declaración jurada de latencia",
     "RENOVACION": "Constancia de renovación de contrato",
     "DESAFILIACION": "Solicitud de Desafiliación",
@@ -72,6 +82,8 @@ TIPOS_DOCUMENTO = {"DNI": "DNI", "CE": "CE", "OTRO": "Otro"}
 FORMATOS = {
     "SINIESTRALIDAD": {"titulo": "Autorización de entrega de reporte de siniestralidad", "corto": "Siniestralidad",
                        "vigencia_horas": 48, "archivo": "Autorizacion_siniestralidad"},
+    "AFILIACION": {"titulo": "Solicitud de constancia de afiliación", "corto": "Afiliación",
+                   "vigencia_horas": 48, "archivo": "Solicitud_constancia_afiliacion"},
     "LATENCIA": {"titulo": "Declaración jurada de latencia", "corto": "Latencia",
                  "vigencia_horas": 48, "archivo": "Declaracion_jurada_latencia"},
     "REEMBOLSO": {"titulo": "Solicitud de reembolso", "corto": "Reembolso",
@@ -81,7 +93,11 @@ FORMATOS = {
     "DESAFILIACION": {"titulo": "Solicitud de desafiliación", "corto": "Desafiliación",
                       "vigencia_horas": 48, "archivo": "Solicitud_desafiliacion"},
 }
-FORMATOS_AUTOSERVICIO = ("SINIESTRALIDAD", "LATENCIA")   # los que el cliente puede pedir solo (widget)
+# Formatos que se atienden en backoffice subiendo un documento que se envía al cliente por correo (Danaconnect 622182)
+# y que comparten el formulario de siniestralidad (titular + dependientes + contrato).
+FORMATOS_REPORTE = ("SINIESTRALIDAD", "AFILIACION")
+ASUNTO_POR_FORMATO = {"SINIESTRALIDAD": "Solicitud de Siniestralidad", "AFILIACION": "Constancia de Afiliación"}
+FORMATOS_AUTOSERVICIO = ("SINIESTRALIDAD", "AFILIACION", "LATENCIA")   # los que el cliente puede pedir solo (widget)
 MAX_AUTOSERVICIO_DIA = 5       # enlaces por autoservicio por conversación (y por correo) cada 24 horas
 MAX_DESAFILIAR = 5             # usuarios que el cliente puede indicar en una solicitud de desafiliación
 # Reembolso: documentos del checklist según el tipo de reembolso (fotos o PDF). Catálogo y reglas: reembolso_reglas.py
@@ -278,7 +294,7 @@ def crear_solicitud(conversacion_id: int | None, asesor_id: int, datos: dict) ->
     if por_correo and not correo:
         return {"ok": False, "motivo": "Escribe el correo del cliente."}
     contrato = _mayus(datos.get("contrato"), 30)
-    if formato == "SINIESTRALIDAD" and not autoservicio and not _RE_CONTRATO.match(contrato or ""):
+    if formato in FORMATOS_REPORTE and not autoservicio and not _RE_CONTRATO.match(contrato or ""):
         return {"ok": False, "motivo": "Escribe el N° de contrato (letras, números, - o /)."}
     if formato == "DESAFILIACION" and not _RE_CONTRATO.match(contrato or ""):
         return {"ok": False, "motivo": "Escribe el N° de contrato (letras, números, - o /)."}
@@ -403,7 +419,10 @@ def _enviar_correo(correo: str, nombre: str, url: str, vence: datetime, formato:
             logger.info("siniestralidad: correo (intento %s) -> status=%s body=%s", intento, resp.status_code,
                         resp.text[:300])
             if resp.ok:
-                return True, ""
+                error = _error_en_respuesta(resp.text)
+                if not error:
+                    return True, ""
+                break
             error = f"Danaconnect respondió {resp.status_code}"
             if resp.status_code < 500:
                 break
@@ -424,6 +443,171 @@ def _guardar_resultado_correo(sid: int, ok: bool, error: str):
         conn.rollback()
     finally:
         release_connection(conn)
+
+
+def _error_en_respuesta(texto: str) -> str:
+    """Danaconnect responde HTTP 200 aunque falle (cuerpo {"wsError": {...}}). Devuelve el error o ''."""
+    try:
+        d = json.loads(texto or "")
+    except ValueError:
+        return ""
+    if isinstance(d, dict) and d.get("wsError"):
+        e = d["wsError"]
+        return "Danaconnect: " + str(e.get("errorDescription") if isinstance(e, dict) else e)[:200]
+    return ""
+
+
+def _subir_archivo_dana(contenido: bytes, nombre: str, tipo: str) -> tuple[str, str]:
+    """Sube un archivo a Danaconnect y devuelve (fileID, error). Respuesta XML con <fileID>."""
+    import xml.etree.ElementTree as ET
+    usuario, clave = os.environ.get("DANACONNECT_USER"), os.environ.get("DANACONNECT_PASSWORD")
+    kwargs = {"auth": (usuario, clave)} if usuario and clave else {
+        "headers": {"Authorization": os.environ.get("DANACONNECT_AUTH", "")}}
+    error = ""
+    for intento in (1, 2):
+        try:
+            resp = requests.post(URL_SUBIDA_DANA, files={"file": (nombre, contenido, tipo)}, timeout=60, **kwargs)
+            logger.info("siniestralidad: subida a Danaconnect (intento %s) -> status=%s body=%s", intento,
+                        resp.status_code, resp.text[:300])
+            if resp.ok:
+                try:
+                    file_id = (ET.fromstring(resp.text).findtext("fileID") or "").strip()
+                except ET.ParseError:
+                    file_id = ""
+                if file_id:
+                    return file_id, ""
+                return "", "Danaconnect no devolvió el fileID"
+            error = f"Danaconnect respondió {resp.status_code}"
+            if resp.status_code < 500:
+                break
+        except requests.RequestException as e:
+            error = "sin respuesta de Danaconnect"
+            logger.warning("siniestralidad: error al subir a Danaconnect (intento %s): %s", intento, e)
+    return "", error
+
+
+def _post_danaconnect(conv: str, payload: dict, etiqueta: str) -> tuple[bool, str]:
+    """POST a una conversación de Danaconnect (un reintento si hay error de red o 5xx)."""
+    if not conv or not os.environ.get("DANACONNECT_AUTH"):
+        return False, "Danaconnect no está configurado"
+    headers = {"Content-Type": "application/json", "Authorization": os.environ.get("DANACONNECT_AUTH", "")}
+    endpoint = f"https://appserv.danaconnect.com/api/1.0/rest/conversation/{conv}/start/data"
+    error = ""
+    for intento in (1, 2):
+        try:
+            resp = requests.post(endpoint, data=json.dumps(payload), headers=headers, timeout=30)
+            logger.info("siniestralidad: %s (intento %s) -> status=%s body=%s", etiqueta, intento, resp.status_code,
+                        resp.text[:300])
+            if resp.ok:
+                error = _error_en_respuesta(resp.text)
+                if not error:
+                    return True, ""
+                break
+            error = f"Danaconnect respondió {resp.status_code}"
+            if resp.status_code < 500:
+                break
+        except requests.RequestException as e:
+            error = "sin respuesta de Danaconnect"
+            logger.warning("siniestralidad: error en %s (intento %s): %s", etiqueta, intento, e)
+    return False, error
+
+
+def enviar_confirmacion_firma(sid: int, nombre: str, correo: str, formato: str):
+    """Correo de confirmación (Danaconnect 622181) cuando el cliente termina de firmar. Mejor esfuerzo: nunca
+    afecta la firma. Se ejecuta en un hilo aparte."""
+    try:
+        correo = (correo or "").strip()
+        if not correo:
+            logger.info("siniestralidad: solicitud %s sin correo, no se envía la confirmación", sid)
+            return
+        payload = {"NOMBRE": _primer_nombre(nombre) or "cliente", "EMAIL": correo,
+                   "FORMATO": NOMBRE_FORMATO_CORREO[formato_de(formato)]}
+        ok, error = _post_danaconnect(DANA_CONV_CONFIRMACION, payload, "confirmación de firma")
+        conn = get_connection()
+        try:
+            with conn.cursor() as cur:
+                cur.execute("""UPDATE solicitudes_siniestralidad SET confirmacion_ok = %s, confirmacion_error = %s
+                               WHERE id = %s""", (ok, error or None, sid))
+            conn.commit()
+        except Exception:  # noqa: BLE001 — sin la migración solo se pierde el registro del resultado
+            conn.rollback()
+        finally:
+            release_connection(conn)
+    except Exception:  # noqa: BLE001
+        logger.exception("siniestralidad: falló la confirmación de la solicitud %s", sid)
+
+
+def enviar_reporte(staff_id: int, sid, ruta: str, nombre_archivo: str = "") -> dict:
+    """Backoffice: envía al cliente el reporte de siniestralidad (archivo ya subido al bucket) por Danaconnect 622182
+    y marca el trámite como atendido. Llamada de red: usar fuera del hilo principal."""
+    try:
+        sid = int(sid)
+    except (TypeError, ValueError):
+        return {"ok": False, "motivo": "Trámite no válido."}
+    if not ruta:
+        return {"ok": False, "motivo": "Sube primero el archivo del reporte."}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT formato, estado, nombre, correo, datos, reporte_enviado_en
+                           FROM solicitudes_siniestralidad WHERE id = %s""", (sid,))
+            fila = cur.fetchone()
+        conn.rollback()
+    except Exception:  # noqa: BLE001
+        conn.rollback()
+        logger.exception("siniestralidad: no se pudo leer el trámite %s", sid)
+        return {"ok": False, "motivo": "No se pudo leer el trámite. ¿Ya ejecutaste migracion_reporte_correo.sql?"}
+    finally:
+        release_connection(conn)
+    if not fila:
+        return {"ok": False, "motivo": "No encontramos el trámite."}
+    formato, estado, nombre, correo, datos, ya = fila
+    d = datos if isinstance(datos, dict) else {}
+    if formato_de(formato) not in FORMATOS_REPORTE:
+        return {"ok": False, "motivo": "Este envío es solo para siniestralidad y constancia de afiliación."}
+    if estado != "firmado":
+        return {"ok": False, "motivo": "El cliente aún no firma la solicitud."}
+    correo = (d.get("correo") or correo or "").strip()
+    nombre = d.get("nombre") or nombre or ""
+    if not correo:
+        return {"ok": False, "motivo": "El trámite no tiene correo del cliente."}
+    try:
+        contenido = DESCARGAR(ruta)
+    except Exception:  # noqa: BLE001
+        logger.exception("siniestralidad: no se pudo leer el reporte %s", ruta)
+        return {"ok": False, "motivo": "No se pudo leer el archivo subido. Súbelo de nuevo."}
+    if not contenido or len(contenido) > MAX_REPORTE_BYTES:
+        return {"ok": False, "motivo": "El archivo está vacío o pesa más de 10 MB."}
+    nombre_envio = re.sub(r"[^\w.\- ]", "_", nombre_archivo or "") or "reporte"
+    tipo = "application/pdf" if contenido[:5] == b"%PDF-" else (
+        "image/png" if contenido[:4] == b"\x89PNG" else "image/jpeg")
+    if "." not in nombre_envio:
+        nombre_envio += {"application/pdf": ".pdf", "image/png": ".png"}.get(tipo, ".jpg")
+    file_id, error = _subir_archivo_dana(contenido, nombre_envio, tipo)
+    if not file_id:
+        return {"ok": False, "motivo": f"No se pudo subir el archivo a Danaconnect ({error}). Intenta de nuevo."}
+    adjunto = file_id
+    payload = {"NOMBRE": _primer_nombre(nombre) or "cliente", "EMAIL": correo,
+               "SUBJECT": ASUNTO_POR_FORMATO.get(formato_de(formato), ASUNTO_REPORTE),
+               "ADJUNTO": adjunto}
+    ok, error = _post_danaconnect(DANA_CONV_REPORTE, payload, "reporte adjunto")
+    if not ok:
+        return {"ok": False, "motivo": f"No se pudo enviar el correo ({error}). Intenta de nuevo."}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE solicitudes_siniestralidad
+                           SET reporte_enviado_en = now(), reporte_enviado_por = %s, reporte_ruta = %s,
+                               reporte_nombre = %s,
+                               atendido_en = COALESCE(atendido_en, now()), atendido_por = COALESCE(atendido_por, %s)
+                           WHERE id = %s""", (staff_id, ruta, (nombre_archivo or "")[:200], staff_id, sid))
+        conn.commit()
+    except Exception:  # noqa: BLE001 — el correo ya salió; solo falló el registro
+        conn.rollback()
+        logger.exception("siniestralidad: el reporte %s se envió pero no se pudo registrar", sid)
+    finally:
+        release_connection(conn)
+    return {"ok": True, "correo": correo}
 
 
 def bandeja_asesor(asesor_id: int, dias: int = 15, sin_conversacion: bool = False) -> list:
@@ -652,7 +836,9 @@ def listar_seguimiento(estado: str = "", formato: str = "", origen: str = "", q:
 # ---------------------------------------------------------------------------
 CAMPANA_BACKOFFICE = "backoffice"
 # Tarea abierta de un trámite: lo pidió el cliente (sin asesor), no está atendido y sigue vivo (firmado, o con enlace vigente).
-_TRAMITE_ABIERTO = """s.asesor_id IS NULL AND s.atendido_en IS NULL AND s.estado IN ('enviado', 'abierto', 'firmado')
+# Pasan por backoffice: lo que pide el cliente solo (autoservicio) y la constancia de afiliación, aunque la envíe un asesor.
+_ES_TRAMITE = "(s.asesor_id IS NULL OR s.formato = 'AFILIACION')"
+_TRAMITE_ABIERTO = """(s.asesor_id IS NULL OR s.formato = 'AFILIACION') AND s.atendido_en IS NULL AND s.estado IN ('enviado', 'abierto', 'firmado')
                       AND (s.estado = 'firmado' OR s.vence_en > now())"""
 
 
@@ -678,7 +864,7 @@ def asignar_tramites_pendientes() -> set:
                                ORDER BY (SELECT count(*) FROM solicitudes_plan t
                                           WHERE t.asesor_id = a.id AND t.estado IN ('asignada', 'procesando'))
                                       + (SELECT count(*) FROM solicitudes_siniestralidad t
-                                          WHERE t.bo_asesor_id = a.id AND t.asesor_id IS NULL AND t.atendido_en IS NULL
+                                          WHERE t.bo_asesor_id = a.id AND (t.asesor_id IS NULL OR t.formato = 'AFILIACION') AND t.atendido_en IS NULL
                                             AND t.estado IN ('enviado', 'abierto', 'firmado')),
                                         a.id
                                LIMIT 1""", (CAMPANA_BACKOFFICE,))
@@ -770,7 +956,7 @@ def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
                             FROM solicitudes_siniestralidad s
                             LEFT JOIN asesores b ON b.id = s.bo_asesor_id
                             LEFT JOIN asesores t ON t.id = s.atendido_por
-                            WHERE {'s.asesor_id IS NULL AND' if solo_cliente else ''}
+                            WHERE {_ES_TRAMITE + ' AND' if solo_cliente else ''}
                                   (s.creado_en >= now() - make_interval(days => %s)
                                    OR (s.estado IN ('enviado', 'abierto', 'firmado') AND s.atendido_en IS NULL))
                             ORDER BY s.creado_en""", (dias,))
@@ -923,6 +1109,10 @@ def texto_chat(url: str, vence: str, formato: str = "SINIESTRALIDAD") -> str:
         return ("📄 Para tramitar la desafiliación necesitamos tu *Solicitud de Desafiliación* firmada. Complétala aquí "
                 "desde tu celular (toma unos 3 minutos): sube la foto de tu documento, indica a quiénes se desafilia "
                 f"y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
+    if formato == "AFILIACION":
+        return ("📄 Para enviarte tu constancia de afiliación necesitamos tu solicitud firmada. "
+                "Complétala aquí desde tu celular (toma unos 2 minutos): sube la foto de tu documento, "
+                f"revisa tus datos y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
     return ("📄 Para enviarte tu reporte de siniestralidad necesitamos tu autorización firmada. "
             "Complétala aquí desde tu celular (toma unos 2 minutos): sube la foto de tu documento, "
             f"revisa tus datos y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
@@ -1811,7 +2001,7 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
         elif formato == "DESAFILIACION":
             pdf = _pdf_desafiliacion(datos, sol["contrato"] or "", firma_png, fotos, ahora, sol["id"])
         else:
-            pdf = generar_pdf(datos, contrato_final, firma_png, fotos, ahora, sol["id"])
+            pdf = generar_pdf(datos, contrato_final, firma_png, fotos, ahora, sol["id"], formato)
         ruta_pdf = f"webchat/siniestralidad/{sol['id']}/{uuid.uuid4().hex}.pdf"
         ruta_firma = f"webchat/siniestralidad/{sol['id']}/{uuid.uuid4().hex}.png"
         SUBIR(ruta_firma, firma_png, "image/png")
@@ -1894,6 +2084,10 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
                     elif formato == "DESAFILIACION":
                         texto = ("✅ Recibimos tu Solicitud de Desafiliación firmada. "
                                  + cierre_cliente)
+                    elif formato == "AFILIACION":
+                        texto = ("✅ Recibimos tu solicitud de constancia de afiliación firmada "
+                                 f"({'contrato N° ' + contrato_final if contrato_final else 'contrato no indicado'}). "
+                                 + cierre_cliente)
                     else:
                         texto = ("✅ Recibimos tu autorización firmada para la entrega de tu reporte de siniestralidad "
                                  f"({'contrato N° ' + contrato_final if contrato_final else 'contrato no indicado'}). " + cierre_cliente)
@@ -1917,6 +2111,9 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
         release_connection(conn)
     logger.info("siniestralidad: solicitud %s (%s) firmada (conversación %s)", sol["id"], formato,
                 sol["conversacion_id"])
+    threading.Thread(target=enviar_confirmacion_firma,
+                     args=(sol["id"], datos.get("nombre") or sol.get("nombre") or "",
+                           datos.get("correo") or sol.get("correo") or "", formato), daemon=True).start()
     return {"status": 200, "body": {"ok": True, "correo": datos.get("correo") or "", "formato": formato,
                                     "autoservicio": not sol["asesor_id"]},
             "entrega": entrega}
@@ -1929,7 +2126,8 @@ def _esc(t) -> str:
     return (str(t or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;"))
 
 
-def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora: datetime, solicitud_id) -> bytes:
+def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora: datetime, solicitud_id,
+                formato: str = "SINIESTRALIDAD") -> bytes:
     from reportlab.lib import colors
     from reportlab.lib.enums import TA_CENTER, TA_JUSTIFY, TA_RIGHT
     from reportlab.lib.pagesizes import A4
@@ -1961,7 +2159,9 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
         ancho = 4.6 * cm
         h.append(RLImage(LOGO, width=ancho, height=ancho * hh / w, hAlign="LEFT"))
         h.append(Spacer(1, 10))
-    h.append(Paragraph("AUTORIZACIÓN DE ENTREGA DE REPORTE DE SINIESTROS SALUD", titulo))
+    afil = formato == "AFILIACION"
+    h.append(Paragraph("SOLICITUD DE CONSTANCIA DE AFILIACIÓN" if afil
+                       else "AUTORIZACIÓN DE ENTREGA DE REPORTE DE SINIESTROS SALUD", titulo))
     h.append(Paragraph(f"{_esc(datos['ciudad'])}, {fecha_larga}", derecha))
     h.append(Spacer(1, 10))
     h.append(Paragraph("Señores,", base))
@@ -1970,16 +2170,20 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
     h.append(Paragraph(
         f"Yo, {b(datos['nombre'])} identificado/a con documento de identidad {marca['DNI']}&nbsp;DNI, {marca['CE']}&nbsp;CE, "
         f"{marca['OTRO']}&nbsp;Otro N°&nbsp;{b(datos['n_documento'])} solicito a la compañía Sanitas Perú S.A. EPS hacerme "
-        f"entrega de mi reporte de siniestralidad correspondiente al Plan de Salud con contrato N° {b(contrato or 'no indicado')}.",
+        + (f"entrega de mi constancia de afiliación correspondiente al Plan de Salud con contrato N° {b(contrato or 'no indicado')}."
+           if afil else
+           f"entrega de mi reporte de siniestralidad correspondiente al Plan de Salud con contrato N° {b(contrato or 'no indicado')}."),
         base))
     h.append(Spacer(1, 8))
     h.append(Paragraph(
-        "Asimismo dejo constancia y autorizo la remisión de mi constancia de siniestralidad al correo electrónico "
+        "Asimismo dejo constancia y autorizo la remisión de mi constancia de "
+        + ("afiliación" if afil else "siniestralidad") + " al correo electrónico "
         f"{b(datos['correo'])} para mantener una copia del mismo por no poder recogerlo de forma física.", base))
     if datos["dependientes"]:
         h.append(Spacer(1, 8))
         h.append(Paragraph(
-            "Asimismo requiero que me hagan entrega de los reportes de siniestralidad de mis dependientes menores de "
+            "Asimismo requiero que me hagan entrega de " + ("las constancias de afiliación" if afil else "los reportes de siniestralidad")
+            + " de mis dependientes menores de "
             f"edad con grado de parentesco de {b(datos['parentesco'])} respecto de mi persona y de los cuales se "
             "indican sus datos personales y se adjuntan los documentos de identidad en señal de autorización:", base))
         h.append(Spacer(1, 6))
@@ -1997,10 +2201,15 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
     h.append(Paragraph(
         "De conformidad en lo establecido en la Ley N° 29733.- Ley de Protección de Datos Personales y su Reglamento, "
         "quienes suscriben el presente documento quedan informados y dan su conocimiento libre, previo, expreso, "
-        "inequívoco e informado a Sanitas Perú S.A. EPS, para la transferencia (entrega) sin limitación alguna de su "
-        "información personal de salud consistente en el detalle de atenciones y diagnósticos médicos, o a quien el "
-        "titular designe. La información que será entregada será aquella que obre en el poder de Sanitas Perú SA EPS "
-        "desde el inicio de vigencia de la póliza hasta la emisión del presente documento.", base))
+        "inequívoco e informado a Sanitas Perú S.A. EPS, para la transferencia (entrega) "
+        + ("de su información personal consistente en sus datos de afiliación y la vigencia de su plan de salud, o a "
+           "quien el titular designe. La información que será entregada será aquella que obre en el poder de Sanitas "
+           "Perú SA EPS a la fecha de emisión del presente documento."
+           if afil else
+           "sin limitación alguna de su información personal de salud consistente en el detalle de atenciones y "
+           "diagnósticos médicos, o a quien el titular designe. La información que será entregada será aquella que obre "
+           "en el poder de Sanitas Perú SA EPS desde el inicio de vigencia de la póliza hasta la emisión del presente "
+           "documento."), base))
     h.append(Spacer(1, 10))
     h.append(Paragraph(f"Fecha: {ahora.strftime('%d / %m / %Y')}", base))
     h.append(Spacer(1, 6))
@@ -2040,7 +2249,9 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
 
     salida = io.BytesIO()
     doc = SimpleDocTemplate(salida, pagesize=A4, leftMargin=2.3 * cm, rightMargin=2.3 * cm, topMargin=1.6 * cm,
-                            bottomMargin=1.6 * cm, title="Autorización de entrega de reporte de siniestros salud",
+                            bottomMargin=1.6 * cm,
+                            title=("Solicitud de constancia de afiliación" if afil
+                                   else "Autorización de entrega de reporte de siniestros salud"),
                             author="Sanitas Perú S.A. EPS")
     doc.build(h)
     return salida.getvalue()

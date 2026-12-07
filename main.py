@@ -8454,8 +8454,8 @@ async def _entregar_siniestralidad(e: dict):
                                    "n_documento", "dependientes", "firmado", "alerta", "estado_conv", "formato",
                                    "texto_asesor")}
     aviso["en_conversacion"] = bool(e.get("mensaje_id")) and e.get("estado_conv") == "asignada"
-    if not e.get("asesor_id") and e.get("solicitud_id"):
-        # Trámite de autoservicio: el cliente firmó -> pasa a «por atender» en la pestaña Tareas del backoffice.
+    if (not e.get("asesor_id") or e.get("formato") == "AFILIACION") and e.get("solicitud_id"):
+        # Trámite de autoservicio (o constancia de afiliación): el cliente firmó -> pasa a «por atender» en la pestaña Tareas del backoffice.
         with contextlib.suppress(Exception):
             await _plan_asignar_y_avisar()   # por si nadie lo tenía asignado todavía
             bo = await asyncio.to_thread(siniestralidad.asesor_backoffice_de, e["solicitud_id"])
@@ -8504,6 +8504,8 @@ async def _siniestralidad_asesor(tipo: str, payload: dict, asesor_id: int) -> di
                                                                   siniestralidad.formato_de(r.get("formato"))]["titulo"]}})
     if r.get("ok"):
         r["bandeja"] = await asyncio.to_thread(siniestralidad.bandeja_asesor, asesor_id)
+        if siniestralidad.formato_de(payload.get("formato")) == "AFILIACION":
+            await _plan_asignar_y_avisar()   # la constancia de afiliación le llega como tarea al backoffice
     return dict(r, accion="enviar", conversacion_id=conv)
 
 
@@ -8527,6 +8529,8 @@ async def formatos_enviar(request: Request, authorization: str | None = Header(N
     r = await asyncio.to_thread(siniestralidad.enviar_por_correo, asesor_id, datos if isinstance(datos, dict) else {})
     if r.get("ok"):
         r["enviados"] = await asyncio.to_thread(siniestralidad.bandeja_asesor, asesor_id, 15, True)
+        if siniestralidad.formato_de((datos if isinstance(datos, dict) else {}).get("formato")) == "AFILIACION":
+            await _plan_asignar_y_avisar()   # la constancia de afiliación le llega como tarea al backoffice
     return r
 
 
@@ -9068,6 +9072,10 @@ async def _enviar_tareas(asesor_id: int):
     # Trámites que el cliente pidió solo desde el widget (Trámites Administrativos): van en la misma pestaña «Tareas».
     datos["tramites"] = await asyncio.to_thread(siniestralidad.tramites_de_asesor, asesor_id)
     await manager.enviar_a_asesor(asesor_id, {"type": "tareas_backoffice", "payload": datos})
+    try:   # el tablero del supervisor muestra las tareas pendientes/atendidas de cada asesor de backoffice
+        await supervisor.notificar_cambio_asesor(asesor_id, manager)
+    except Exception:  # noqa: BLE001
+        logger.exception("no se pudo avisar al supervisor del cambio en las tareas de %s", asesor_id)
 
 
 async def _plan_asignar_y_avisar():
@@ -9387,6 +9395,17 @@ async def ws_asesor(websocket: WebSocket, token: str, pausado: int = 0):
                     r = await asyncio.to_thread(siniestralidad.marcar_atendido, asesor_id, payload.get("id"), True)
                 await manager.enviar_a_asesor(asesor_id, {"type": "tramite_resultado", "payload": {
                     "id": payload.get("id"), **r}})
+                await _enviar_tareas(asesor_id)
+
+            elif tipo == "tramite_enviar_reporte":
+                # Backoffice: envía al cliente el reporte de siniestralidad (archivo subido) por Danaconnect 622182.
+                if not es_backoffice:
+                    r = {"ok": False, "motivo": "Solo el equipo de backoffice atiende trámites."}
+                else:
+                    r = await asyncio.to_thread(siniestralidad.enviar_reporte, asesor_id, payload.get("id"),
+                                                str(payload.get("ruta") or ""), str(payload.get("archivo_nombre") or ""))
+                await manager.enviar_a_asesor(asesor_id, {"type": "tramite_resultado", "payload": {
+                    "id": payload.get("id"), "enviado": True, **r}})
                 await _enviar_tareas(asesor_id)
 
             elif tipo == "plan_atender":
