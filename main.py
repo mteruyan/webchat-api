@@ -70,6 +70,7 @@ import avisos_cliente
 import planes
 import siniestralidad
 import reembolso_doc
+import express
 
 LIMA_TZ = timezone(timedelta(hours=-5))
 
@@ -9611,6 +9612,45 @@ async def ws_asesor(websocket: WebSocket, token: str, pausado: int = 0):
                         "type": "error_transferencia",
                         "payload": {"conversacion_id": conversacion_id, "motivo": resultado.get("motivo")},
                     })
+
+            elif tipo == "obtener_clasificacion_receta":
+                # Medicamentos Express: validaciones automáticas de la receta + verificaciones manuales (Splora).
+                datos = await asyncio.to_thread(express.obtener_panel, payload.get("conversacion_id"), asesor_id)
+                await manager.enviar_a_asesor(asesor_id, {"type": "clasificacion_receta", "payload": datos})
+
+            elif tipo == "verificacion_manual_receta":
+                conversacion_id = payload.get("conversacion_id")
+                r = await asyncio.to_thread(
+                    express.registrar_verificacion, conversacion_id, asesor_id,
+                    payload.get("codigo"), payload.get("resultado"), payload.get("observacion") or "",
+                )
+                if not r.get("ok"):
+                    await manager.enviar_a_asesor(asesor_id, {
+                        "type": "error_transferencia",
+                        "payload": {"conversacion_id": conversacion_id, "motivo": r.get("motivo")},
+                    })
+                datos = await asyncio.to_thread(express.obtener_panel, conversacion_id, asesor_id)
+                await manager.enviar_a_asesor(asesor_id, {"type": "clasificacion_receta", "payload": datos})
+
+            elif tipo == "devolver_a_entrega":
+                # Medicamentos Express -> Entrega de medicamentos, conservando el lugar en la cola.
+                conversacion_id = payload.get("conversacion_id")
+                destino = await asyncio.to_thread(express.campana_devolucion)
+                motivo = await asyncio.to_thread(
+                    express.motivo_desde_verificaciones, conversacion_id, asesor_id, payload.get("observacion") or "")
+                await asyncio.to_thread(express.registrar_devolucion, conversacion_id, asesor_id, destino, motivo)
+                texto_cliente = await asyncio.to_thread(express.mensaje_devolucion)
+                resultado = await asignacion.devolver_a_campana(
+                    conversacion_id, asesor_id, destino, manager, texto_cliente=texto_cliente, motivo=motivo,
+                )
+                if not resultado.get("ok"):
+                    await manager.enviar_a_asesor(asesor_id, {
+                        "type": "error_transferencia",
+                        "payload": {"conversacion_id": conversacion_id, "motivo": resultado.get("motivo")},
+                    })
+                else:
+                    _espera_enviada.pop(int(conversacion_id), None)
+                    await supervisor.notificar_estado_global_a_todos(manager)
 
             elif tipo == "listar_opciones_menu":
                 # Opciones del menú a las que se puede devolver la conversación (modal "Transferir").

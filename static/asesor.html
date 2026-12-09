@@ -137,6 +137,31 @@
   #notaClienteBanner.activa { display: flex; }
   #notaClienteBanner.sin-nota .nota-cliente-texto { color: var(--texto-suave); font-style: italic; }
   .nota-cliente-icono { flex-shrink: 0; }
+
+  /* ---- Medicamentos Express: clasificación automática de la receta + verificaciones manuales (Splora) ---- */
+  #clasifPanel { display: none; padding: 10px 16px; background: #F3F8FD; border-bottom: 1px solid #D6E4F2; font-size: 13px; }
+  #clasifPanel.activa { display: block; }
+  #clasifPanel.express { background: #EFF8F0; border-bottom-color: #CFE6D2; }
+  #clasifPanel .clasif-cabecera { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #clasifPanel .clasif-titulo { font-weight: 600; }
+  #clasifPanel .clasif-motivo { color: var(--texto-suave); }
+  #clasifPanel .clasif-ver { margin-left: auto; background: none; border: none; color: var(--azul); cursor: pointer; font-size: 12.5px; padding: 2px 4px; }
+  #clasifPanel .clasif-chips { display: none; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+  #clasifPanel.detalle .clasif-chips { display: flex; }
+  #clasifPanel .clasif-chip { background: white; border: 1px solid var(--borde); border-radius: 12px; padding: 2px 9px; font-size: 12px; cursor: default; }
+  #clasifPanel .clasif-chip.no { border-color: #E5A3A3; background: #FDF1F1; }
+  #clasifPanel .clasif-chip.duda { border-color: #E8CF8A; background: #FFF8E6; }
+  #clasifPanel .clasif-manuales { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+  #clasifPanel .clasif-manual { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  #clasifPanel .clasif-manual .texto { flex: 1; min-width: 180px; }
+  #clasifPanel .clasif-manual button { border: 1px solid var(--borde); background: white; border-radius: 8px; padding: 3px 10px; font-size: 12.5px; cursor: pointer; font-family: inherit; color: var(--texto); }
+  #clasifPanel .clasif-manual button.sel-si { background: #DDF3E0; border-color: #4CAF50; font-weight: 600; }
+  #clasifPanel .clasif-manual button.sel-no { background: #FBE3E3; border-color: #D9534F; font-weight: 600; }
+  #clasifPanel .clasif-manual button:disabled { opacity: .55; cursor: default; }
+  #clasifPanel .clasif-acciones { margin-top: 8px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  #clasifPanel .clasif-acciones .aviso { color: var(--texto-suave); font-size: 12px; }
+  #clasifPanel .btn-devolver { border: 1px solid #D9534F; color: #B23B37; background: white; border-radius: 8px; padding: 4px 12px; font-size: 12.5px; cursor: pointer; font-family: inherit; }
+  #clasifPanel .btn-devolver:disabled { opacity: .5; cursor: default; }
   .nota-cliente-texto { flex: 1; white-space: pre-wrap; line-height: 1.4; align-self: center; }
   .nota-cliente-meta { display: block; font-size: 11px; color: var(--texto-suave); margin-top: 3px; font-style: normal; }
 
@@ -853,6 +878,7 @@ body.sofi.nav-compacta .sofi-nav .nav-usuario a#navSalir:hover { background: rgb
         <span class="nota-cliente-texto" id="notaClienteTexto"></span>
         <button class="chico gris" id="btnEditarNotaCliente" type="button">✏️ Nota</button>
       </div>
+      <div id="clasifPanel"></div>
       <div id="chat"><div id="vacio">Selecciona una conversación de la lista para empezar a responder.</div></div>
       <div id="respondiendoBanner">
         <span class="texto-cita"></span>
@@ -1686,6 +1712,7 @@ function seleccionar(id) {
     `${urlBaseGuardada}/conversacion-pdf?conversacion_id=${encodeURIComponent(id)}&token=${encodeURIComponent(tokenArchivo || tokenGuardado)}`;
   actualizarBotonBandera();
   cargarNotaCliente(id);
+  pedirClasificacionReceta(id);
 
   const btnPausarConv = document.getElementById('btnPausarConv');
   if (c.pausada) {
@@ -1707,6 +1734,180 @@ function seleccionar(id) {
 
   renderLista();
   renderChat();
+}
+
+// ---- Medicamentos Express: clasificación de la receta y verificaciones manuales (Splora) ----
+// procesar-receta clasifica la receta con reglas automáticas (petitorio, carta de garantía, duración...).
+// Si es sencilla llega a la campaña Medicamentos Express: aquí la asesora ve por qué, marca lo que solo se
+// puede revisar a mano en Splora (SITEDS y tipo de plan) y, si algo no cumple, devuelve el caso a Entrega
+// de medicamentos (el cliente conserva su lugar en la cola). En otras campañas el panel solo informa.
+let clasifActual = null;          // payload del último 'clasificacion_receta' de la conversación activa
+let clasifDetalleAbierto = false;
+
+const CLASIF_ICONOS = { CUMPLE: '✅', NO_CUMPLE: '❌', INDETERMINADO: '❓', ERROR: '⚠️' };
+const CLASIF_NOMBRES = {
+  LECTURA_CONFIABLE: 'Lectura', REVISION_IA: 'Observaciones IA', RECETA_VIGENTE: 'Vigencia',
+  PETITORIO: 'Petitorio', SIN_CARTA_GARANTIA: 'Carta de garantía', SIN_CUIDA: 'CUIDA',
+  NO_RECETA_EXTENDIDA: 'Duración ≤ 30 días', DNI_COINCIDE: 'DNI',
+};
+
+function pedirClasificacionReceta(id) {
+  clasifActual = null;
+  renderClasifPanel();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'obtener_clasificacion_receta', payload: { conversacion_id: Number(id) } }));
+  }
+}
+
+function recibirClasificacionReceta(p) {
+  if (!p || String(p.conversacion_id) !== String(activaId)) return;
+  clasifActual = p;
+  renderClasifPanel();
+}
+
+function limpiarClasificacionReceta() {
+  clasifActual = null;
+  renderClasifPanel();
+}
+
+function clasifPendientes() {
+  const c = clasifActual && clasifActual.clasificacion;
+  if (!c) return [];
+  const hechas = clasifActual.verificaciones || {};
+  return (c.verificaciones_manuales || []).filter(v => !hechas[v.codigo]);
+}
+
+function clasifNoCumplen() {
+  const hechas = (clasifActual && clasifActual.verificaciones) || {};
+  return Object.keys(hechas).filter(k => hechas[k].resultado === 'NO_CUMPLE');
+}
+
+function renderClasifPanel() {
+  const panel = document.getElementById('clasifPanel');
+  if (!panel) return;
+  const c = clasifActual && clasifActual.clasificacion;
+  if (!c || String(clasifActual.conversacion_id) !== String(activaId)) {
+    panel.className = '';
+    panel.innerHTML = '';
+    return;
+  }
+  const esExpress = !!clasifActual.es_express;
+  const editable = !!clasifActual.puede_editar;
+  const receta = clasifActual.receta_id ? ('Receta #' + clasifActual.receta_id) : 'Receta';
+  let titulo, motivo = '';
+  if (esExpress) {
+    titulo = '💊 ' + receta + ' · Medicamentos Express';
+    motivo = 'Pasó todas las validaciones automáticas';
+  } else if (c.es_caso_sencillo) {
+    titulo = '💊 ' + receta + ' · Sencilla';
+    motivo = c.modo === 'SOMBRA' ? '(modo prueba: no se derivó a Express)' : '';
+  } else {
+    titulo = '💊 ' + receta + ' · Compleja';
+    const fallo = CLASIF_NOMBRES[c.motivo_principal] || c.motivo_principal || '';
+    motivo = fallo ? ('No pasó: ' + fallo) : '';
+  }
+
+  const chips = (c.validaciones || [])
+    .filter(v => CLASIF_ICONOS[v.estado])
+    .map(v => {
+      const clase = v.estado === 'NO_CUMPLE' ? ' no' : (v.estado === 'CUMPLE' ? '' : ' duda');
+      const nombre = CLASIF_NOMBRES[v.codigo] || v.nombre || v.codigo;
+      return `<span class="clasif-chip${clase}" title="${escapeHtml(v.detalle || '')}">${CLASIF_ICONOS[v.estado]} ${escapeHtml(nombre)}</span>`;
+    }).join('');
+
+  let manuales = '', acciones = '';
+  if (esExpress) {
+    const hechas = clasifActual.verificaciones || {};
+    manuales = (c.verificaciones_manuales || []).map(v => {
+      const r = (hechas[v.codigo] || {}).resultado || '';
+      const dis = editable ? '' : ' disabled';
+      return `<div class="clasif-manual">
+          <span class="texto">🔎 ${escapeHtml(v.texto || v.codigo)}</span>
+          <button type="button" data-clasif-codigo="${escapeHtml(v.codigo)}" data-clasif-resultado="CUMPLE" class="${r === 'CUMPLE' ? 'sel-si' : ''}"${dis}>✓ Cumple</button>
+          <button type="button" data-clasif-codigo="${escapeHtml(v.codigo)}" data-clasif-resultado="NO_CUMPLE" class="${r === 'NO_CUMPLE' ? 'sel-no' : ''}"${dis}>✗ No cumple</button>
+        </div>`;
+    }).join('');
+    const destino = clasifActual.campana_devolucion || 'Entrega de medicamentos';
+    const pendientes = clasifPendientes().length;
+    const aviso = !clasifActual.devolucion_configurada
+      ? 'Falta configurar la campaña de devolución.'
+      : (clasifNoCumplen().length ? 'Hay una verificación que no cumple: devuelve el caso.'
+        : (pendientes ? 'Revisa en Splora antes de atender.' : 'Verificaciones completas.'));
+    acciones = `<div class="clasif-acciones">
+        <button type="button" class="btn-devolver" id="btnDevolverEntrega"${editable && clasifActual.devolucion_configurada ? '' : ' disabled'}>↩ Devolver a ${escapeHtml(destino)}</button>
+        <span class="aviso">${escapeHtml(aviso)}</span>
+      </div>`;
+  }
+
+  panel.className = 'activa' + (esExpress ? ' express' : '') + (clasifDetalleAbierto ? ' detalle' : '');
+  panel.innerHTML = `<div class="clasif-cabecera">
+      <span class="clasif-titulo">${escapeHtml(titulo)}</span>
+      <span class="clasif-motivo">${escapeHtml(motivo)}</span>
+      <button type="button" class="clasif-ver" id="btnClasifDetalle">${clasifDetalleAbierto ? 'Ocultar validaciones' : 'Ver validaciones'}</button>
+    </div>
+    <div class="clasif-chips">${chips || '<span class="clasif-motivo">Sin validaciones automáticas activas.</span>'}</div>
+    ${manuales ? `<div class="clasif-manuales">${manuales}</div>` : ''}
+    ${acciones}`;
+}
+
+document.getElementById('clasifPanel').addEventListener('click', (ev) => {
+  const btnDetalle = ev.target.closest('#btnClasifDetalle');
+  if (btnDetalle) {
+    clasifDetalleAbierto = !clasifDetalleAbierto;
+    renderClasifPanel();
+    return;
+  }
+  const btnManual = ev.target.closest('button[data-clasif-codigo]');
+  if (btnManual && !btnManual.disabled) {
+    if (activaId === null || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const codigo = btnManual.getAttribute('data-clasif-codigo');
+    const resultado = btnManual.getAttribute('data-clasif-resultado');
+    let observacion = '';
+    if (resultado === 'NO_CUMPLE') {
+      const r = prompt('¿Qué encontraste en Splora? (opcional)', '');
+      if (r === null) return;
+      observacion = r.trim();
+    }
+    // Optimista: se marca ya; el servidor responde con el panel actualizado.
+    clasifActual.verificaciones = clasifActual.verificaciones || {};
+    clasifActual.verificaciones[codigo] = { resultado, observacion };
+    renderClasifPanel();
+    ws.send(JSON.stringify({ type: 'verificacion_manual_receta',
+      payload: { conversacion_id: Number(activaId), codigo, resultado, observacion } }));
+    return;
+  }
+  const btnDevolver = ev.target.closest('#btnDevolverEntrega');
+  if (btnDevolver && !btnDevolver.disabled) {
+    if (activaId === null || !ws || ws.readyState !== WebSocket.OPEN) return;
+    const destino = clasifActual.campana_devolucion || 'Entrega de medicamentos';
+    const fallidas = clasifNoCumplen();
+    let observacion = '';
+    if (fallidas.length) {
+      if (!confirm(`¿Devolver este caso a ${destino}? El cliente conserva su lugar en la cola.`)) return;
+    } else {
+      const r = prompt(`Ninguna verificación está marcada como "No cumple". ¿Por qué lo devuelves a ${destino}?`, '');
+      if (r === null) return;
+      observacion = r.trim();
+      if (!observacion) { alert('Escribe el motivo para devolverlo.'); return; }
+    }
+    ws.send(JSON.stringify({ type: 'devolver_a_entrega',
+      payload: { conversacion_id: Number(activaId), observacion } }));
+  }
+});
+
+// En Express no se cierra como atendida sin haber revisado SITEDS y el tipo de plan en Splora.
+function puedeCerrarSegunExpress() {
+  if (!clasifActual || !clasifActual.es_express || !clasifActual.puede_editar) return true;
+  if (String(clasifActual.conversacion_id) !== String(activaId)) return true;
+  const pendientes = clasifPendientes();
+  if (pendientes.length) {
+    alert('Antes de cerrar, marca en el panel de la receta: ' + pendientes.map(v => v.texto || v.codigo).join(' y ') + '.');
+    return false;
+  }
+  if (clasifNoCumplen().length) {
+    return confirm('Hay una verificación que no cumple. Lo normal es devolver el caso a Entrega de medicamentos. ¿Cerrar igual?');
+  }
+  return true;
 }
 
 // ---- Aviso automático de inactividad, por conversación ----
@@ -2694,9 +2895,13 @@ function conectarWs() {
       case 'opciones_menu':
         renderOpcionesMenu(p);
         break;
+      case 'clasificacion_receta':
+        recibirClasificacionReceta(p);
+        break;
       case 'conversacion_removida':
         delete conversaciones[p.conversacion_id];
         if (String(activaId) === String(p.conversacion_id)) {
+          limpiarClasificacionReceta();
           activaId = null;
           document.getElementById('entrada').classList.remove('activa');
           document.getElementById('chatHeader').classList.remove('activa');
@@ -3507,6 +3712,7 @@ function agregarArchivoPropio(id, ruta, cid) {
 
 document.getElementById('btnCerrar').onclick = () => {
   if (activaId === null) return;
+  if (!puedeCerrarSegunExpress()) return;
   const select = document.getElementById('selectEtiqueta');
   // Solo las etiquetas de la campaña de esta conversación (sin campañas = valen para todas).
   const campanaConv = conversaciones[activaId] ? conversaciones[activaId].campana : null;
@@ -3537,6 +3743,7 @@ document.getElementById('btnConfirmarCierre').onclick = () => {
   document.getElementById('modalOverlay').classList.remove('activa');
   delete conversaciones[activaId];
   activaId = null;
+  limpiarClasificacionReceta();
   renderLista();
   renderChat();
   document.getElementById('entrada').classList.remove('activa');

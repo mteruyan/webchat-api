@@ -502,3 +502,98 @@ async def asignar_desde_cola_para_asesor(asesor_id: int, manager):
     if asignadas:
         await supervisor.notificar_cambio_asesor(asesor_id, manager)
         await supervisor.notificar_estado_global_a_todos(manager)  # se vació total o parcialmente la cola
+
+
+async def devolver_a_campana(conversacion_id: int, asesor_id: int, campana_codigo_destino: str, manager,
+                             texto_cliente: str = None, motivo: str = None) -> dict:
+    """Medicamentos Express: la asesora devuelve una conversación suya a la cola de otra campaña (Entrega de
+    medicamentos) cuando una verificación manual no cumple. La conversación queda 'en_cola' en la campaña destino
+    CONSERVANDO su entrada_cola original: como la cola es FIFO por entrada_cola, el cliente no pierde su lugar.
+    Devuelve {"ok": True, "campana_destino_id", "campana_destino_nombre"} o {"ok": False, "motivo": "..."}."""
+    try:
+        conversacion_id = int(conversacion_id)
+    except (TypeError, ValueError):
+        return {"ok": False, "motivo": "Falta la conversación."}
+    if not campana_codigo_destino:
+        return {"ok": False, "motivo": "No está configurada la campaña de devolución."}
+
+    ahora = datetime.now(LIMA_TZ)
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                "SELECT asesor_id, estado, campana_id, entrada_cola FROM conversaciones WHERE id = %s FOR UPDATE",
+                (conversacion_id,),
+            )
+            fila = cur.fetchone()
+            if fila is None:
+                conn.rollback()
+                return {"ok": False, "motivo": "La conversación no existe."}
+            asesor_origen_id, estado, campana_origen_id, entrada_cola = fila
+            if estado != "asignada":
+                conn.rollback()
+                return {"ok": False, "motivo": "La conversación ya no está asignada a un asesor."}
+            if asesor_origen_id != asesor_id:
+                conn.rollback()
+                return {"ok": False, "motivo": "Esta conversación ya no está a tu cargo."}
+
+            cur.execute("SELECT id, nombre FROM campanas WHERE codigo = %s AND activo = TRUE",
+                        (campana_codigo_destino,))
+            destino = cur.fetchone()
+            if destino is None:
+                conn.rollback()
+                return {"ok": False, "motivo": f"La campaña {campana_codigo_destino} no existe o está inactiva."}
+            campana_destino_id, campana_destino_nombre = destino
+            if campana_destino_id == campana_origen_id:
+                conn.rollback()
+                return {"ok": False, "motivo": "La conversación ya está en esa campaña."}
+
+            cur.execute(
+                """UPDATE conversaciones
+                   SET estado = 'en_cola', asesor_id = NULL, asignado_en = NULL, pausada_en = NULL,
+                       campana_id = %s, entrada_cola = COALESCE(entrada_cola, %s)
+                   WHERE id = %s""",
+                (campana_destino_id, ahora, conversacion_id),
+            )
+            cur.execute("SELECT nombre_display FROM asesores WHERE id = %s", (asesor_id,))
+            r = cur.fetchone()
+            nombre_asesor = (r[0] if r else None) or "Tu asesor"
+            # El motivo NO va en el mensaje (el cliente ve el historial): queda en express_devoluciones y en el log.
+            texto_sistema = f"↩️ {nombre_asesor} derivó la conversación a {campana_destino_nombre}."
+            cur.execute(
+                """INSERT INTO mensajes (conversacion_id, emisor_tipo, tipo_contenido, contenido, enviado_en)
+                   VALUES (%s, 'bot', 'texto', %s, %s)""",
+                (conversacion_id, texto_sistema, ahora),
+            )
+            if texto_cliente:
+                cur.execute(
+                    """INSERT INTO mensajes (conversacion_id, emisor_tipo, tipo_contenido, contenido, enviado_en)
+                       VALUES (%s, 'bot', 'texto', %s, %s)""",
+                    (conversacion_id, texto_cliente, ahora),
+                )
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_connection(conn)
+
+    logger.info("Conversación %s devuelta por asesor %s a la campaña %s (entrada_cola original %s). Motivo: %s",
+                conversacion_id, asesor_id, campana_codigo_destino, entrada_cola, motivo)
+    await manager.enviar_a_asesor(asesor_id, {
+        "type": "conversacion_removida",
+        "payload": {"conversacion_id": conversacion_id, "motivo": "devuelta",
+                    "nombre_destino": campana_destino_nombre},
+    })
+    if texto_cliente:
+        await manager.enviar_a_widget(conversacion_id, {"type": "mensaje_bot", "payload": {"texto": texto_cliente}})
+    await manager.enviar_a_widget(conversacion_id, {"type": "en_cola", "payload": {}})
+    await manager.notificar_escuchas(conversacion_id, {
+        "type": "mensaje_conversacion",
+        "payload": {"conversacion_id": conversacion_id, "emisor_tipo": "bot", "texto": texto_sistema},
+    })
+    await supervisor.notificar_cambio_asesor(asesor_id, manager)
+    # Intenta asignarla ya mismo en la campaña destino; si no hay nadie, queda en cola (y el reintento
+    # periódico de la cola la toma apenas alguien se libere).
+    await intentar_asignar_conversacion(conversacion_id, manager)
+    return {"ok": True, "campana_destino_id": campana_destino_id, "campana_destino_nombre": campana_destino_nombre}

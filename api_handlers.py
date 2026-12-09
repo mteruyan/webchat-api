@@ -972,6 +972,9 @@ def procesar_receta(parametros: dict, variables: dict) -> dict:
         "doi": parametros.get("doi"),
         "celular": parametros.get("celular"),
         "chat_id": parametros.get("chat_id"),
+        # Pide el bloque "clasificacion" (motor de reglas Medicamentos Express / Entrega de medicamentos).
+        # Si procesar-receta no lo devuelve o falla, el nodo condicion del bot cae en su default (Entrega).
+        "clasificar": True,
     }
     if len(urls) > 1:
         # Receta en varias imágenes: "ruta" sigue siendo la primera (compatible con la versión anterior del
