@@ -71,6 +71,7 @@ import planes
 import siniestralidad
 import reembolso_doc
 import express
+import linea_preferente
 
 LIMA_TZ = timezone(timedelta(hours=-5))
 
@@ -542,6 +543,36 @@ font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;font-size:15px}
     return Response(html, media_type="text/html", headers={"Cache-Control": "no-store"})
 
 
+# ---- Línea Preferente: PWA propia (brokers, RR.HH., Postventa) — ver linea_preferente.py ----
+@app.get("/preferente")
+def pwa_preferente():
+    return FileResponse("static/preferente.html", media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+
+_ARCHIVOS_PREFERENTE = {
+    "manifest.webmanifest": "application/manifest+json",
+    "icon-192.png": "image/png", "icon-512.png": "image/png", "icon-maskable-512.png": "image/png",
+    "apple-touch-icon.png": "image/png", "favicon-64.png": "image/png",
+}
+
+
+@app.get("/preferente/{archivo}")
+def pwa_preferente_archivo(archivo: str):
+    """Manifest e íconos de la PWA de la Línea Preferente (isotipo de Sanitas + estrella dorada)."""
+    tipo = _ARCHIVOS_PREFERENTE.get(archivo)
+    if not tipo:
+        raise HTTPException(status_code=404, detail="No encontrado")
+    cache = "no-cache" if archivo.endswith(".webmanifest") else "public, max-age=86400"
+    return FileResponse(os.path.join("static/preferente", archivo), media_type=tipo, headers={"Cache-Control": cache})
+
+
+@app.get("/preferente-sw.js")
+def pwa_preferente_service_worker():
+    # Mismo service worker del app de Sofi (avisos push); aquí solo cambia el alcance.
+    return FileResponse("static/app/sw.js", media_type="application/javascript",
+                        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/preferente"})
+
+
 @app.get("/app/{archivo}")
 def pwa_archivo(archivo: str):
     tipo = _ARCHIVOS_APP.get(archivo)
@@ -589,7 +620,7 @@ _HEADERS_CONSOLA = {
 VERSION_SERVIDOR = os.environ.get("K_REVISION") or f"local-{int(time.time())}"
 _ARCHIVOS_PANTALLA = {"asesor": ("static/asesor.html", "static/formatos_menu.js", "static/reembolsos_doc.js"),
                       "supervisor": ("static/supervisor.html", "static/supervisor_resumen.js", "static/formatos_menu.js",
-                                     "static/reembolsos_doc.js")}
+                                     "static/reembolsos_doc.js", "static/linea_preferente.js")}
 _hash_pantallas: dict = {}
 
 
@@ -640,6 +671,12 @@ def reembolsos_doc_js():
 def formatos_seguimiento_js():
     """Vista «Seguimiento de formatos» (+ resumen del supervisor). Lo carga formatos_menu.js al abrirla."""
     return FileResponse("static/formatos_seguimiento.js", media_type="application/javascript", headers=_HEADERS_CONSOLA)
+
+
+@app.get("/static/linea_preferente.js")
+def linea_preferente_js():
+    """Módulo «Línea Preferente» de la consola de supervisor (contactos aprobados + alerta). Lo carga supervisor.html."""
+    return FileResponse("static/linea_preferente.js", media_type="application/javascript", headers=_HEADERS_CONSOLA)
 
 
 @app.get("/supervisor")
@@ -1701,7 +1738,7 @@ def _crear_o_reanudar_conversacion(sesion_token: str):
 
 
 _ORIGENES_VALIDOS = {"burbuja", "invitacion_sms", "enlace_sms", "enlace_directo", "nueva_conversacion", "traspaso_qr",
-                     "teaser", "menu_portal", "enlace_intencion", "boton_whatsapp"}
+                     "teaser", "menu_portal", "enlace_intencion", "boton_whatsapp", "linea_preferente"}
 
 
 def _registrar_origen(conversacion_id: int, origen, pagina=None):
@@ -3615,6 +3652,27 @@ async def _continuar_sin_verificar(conversacion_id: int, websocket) -> bool:
     return True
 
 
+async def _arrancar_linea_preferente(conv_id: int, sesion_token: str, websocket: WebSocket,
+                                     forzar_pedir_datos: bool = False):
+    """Arranque de una conversación nueva en la PWA de la Línea Preferente. Con el celular ya validado en este
+    navegador se va directo a buscarlo en la lista de aprobados; si no, saludo + validación normal del celular
+    (código SMS) y, al validar, bot_engine lo lleva a esa misma búsqueda (variable LINEA_PREFERENTE)."""
+    await asyncio.to_thread(_registrar_origen, conv_id, "linea_preferente")
+    datos = None if forzar_pedir_datos else await asyncio.to_thread(_obtener_datos_usuario, sesion_token)
+    variables = {linea_preferente.VARIABLE_CANAL: "si"}
+    if datos and datos.get("telefono") and datos.get("verificado"):
+        union = await asyncio.to_thread(_unir_a_conversacion_abierta, conv_id, datos["telefono"])
+        if union:
+            await _avisar_union(websocket, union)
+            return
+        variables["CELULAR"] = datos["telefono"]
+        nodo = linea_preferente.NODO_VERIFICADO
+    else:
+        nodo = linea_preferente.NODO_INICIO
+    eventos = await asyncio.to_thread(iniciar_conversacion, conv_id, nodo_inicial=nodo, variables_iniciales=variables)
+    await _procesar_eventos_bot(conv_id, websocket, eventos)
+
+
 def _celular_verificado_en(eventos) -> str | None:
     for e in eventos or []:
         if e.get("type") == "_celular_verificado":
@@ -3623,7 +3681,7 @@ def _celular_verificado_en(eventos) -> str | None:
 
 
 @app.websocket("/ws/widget")
-async def ws_widget(websocket: WebSocket, sesion_token: str | None = None):
+async def ws_widget(websocket: WebSocket, sesion_token: str | None = None, canal: str | None = None):
     """
     El widget se conecta a wss://.../ws/widget?sesion_token=<uuid o vacío>.
     Si no manda sesion_token (primera visita), se genera uno nuevo y se le
@@ -3632,6 +3690,8 @@ async def ws_widget(websocket: WebSocket, sesion_token: str | None = None):
     esto es lo que permite que la reconexión automática funcione bien.
     """
     nuevo_token = sesion_token or str(uuid.uuid4())
+    # Línea Preferente: el widget de la PWA /preferente se conecta con ?canal=preferente (ver linea_preferente.py).
+    es_preferente = (canal or "").strip().lower() == "preferente"
     conversacion_id, estado_actual, es_nueva = await _crear_o_reanudar_async(nuevo_token)
     await manager.connect_widget(conversacion_id, websocket)
 
@@ -3641,6 +3701,9 @@ async def ws_widget(websocket: WebSocket, sesion_token: str | None = None):
         if es_nueva_flag and host_widget[0]:
             # Conversación nueva en la misma conexión (reiniciar, "nueva conversación"): que conserve el dominio.
             await asyncio.to_thread(_fijar_dominio_otp, conv_id, host_widget[0])
+        if es_nueva_flag and es_preferente:
+            await _arrancar_linea_preferente(conv_id, nuevo_token, websocket, forzar_pedir_datos)
+            return
         if es_nueva_flag:
             datos = None if forzar_pedir_datos else await asyncio.to_thread(_obtener_datos_usuario, nuevo_token)
             if datos and datos.get("telefono") and datos.get("verificado"):
@@ -5139,6 +5202,31 @@ async def _revisar_primera_respuesta():
         _primera_respuesta_alertadas.clear()
 
 
+# ---------------------------------------------------------------------------
+# Línea Preferente: alerta a los supervisores de la campaña cuando una conversación sigue en cola o sin primera
+# respuesta del asesor pasados N minutos. Se repite cada N minutos mientras siga sin atención.
+# ---------------------------------------------------------------------------
+_preferente_alertadas: dict = {}   # (conversacion_id, estado, desde) -> último múltiplo de N minutos ya alertado
+
+
+async def _revisar_linea_preferente():
+    minutos = _cfg_entero("alerta_linea_preferente_min", 0, 60, linea_preferente.ALERTA_MIN_DEFECTO)
+    if minutos <= 0:
+        return
+    items = []
+    for c in await asyncio.to_thread(linea_preferente.sin_atender, minutos):
+        clave = (c["conversacion_id"], c["estado"], c["desde"])
+        tramo = c["minutos"] // minutos
+        if _preferente_alertadas.get(clave, 0) >= tramo:
+            continue
+        _preferente_alertadas[clave] = tramo
+        items.append(c)
+    if items:
+        await manager.enviar_a_todos_supervisores({"type": "alerta_preferente", "payload": {"items": items}})
+    if len(_preferente_alertadas) > 2000:
+        _preferente_alertadas.clear()
+
+
 def _cfg_entero(clave: str, minimo: int, maximo: int, defecto: int) -> int:
     try:
         v = int(str(supervisor.obtener_configuracion(clave) or "").strip())
@@ -5220,6 +5308,11 @@ async def _loop_inactividad():
                 await _revisar_primera_respuesta()
             except Exception:
                 logger.exception("Error revisando la primera respuesta de los asesores")
+        if vuelta % 3 == 1:   # cada 30 s: Línea Preferente sin atender (alerta a sus supervisores)
+            try:
+                await _revisar_linea_preferente()
+            except Exception:
+                logger.exception("Error revisando la alerta de la Línea Preferente")
         if vuelta % 2 == 1:   # cada 20 s: respuestas del asesor que el cliente no ha leído
             try:
                 await _revisar_avisos_no_leidos()
@@ -6862,6 +6955,73 @@ def reporte_conversaciones(rango: str = "hoy", desde: str | None = None, hasta: 
     )
 
 
+# ---------------------------------------------------------------------------
+# Línea Preferente: contactos aprobados (supervisores con la campaña linea_preferente, o el máximo)
+# ---------------------------------------------------------------------------
+class ContactoPreferente(BaseModel):
+    id: int | None = None
+    celular: str
+    nombre: str
+    tipo: str
+    empresa: str | None = None
+    cargo: str | None = None
+    notas: str | None = None
+    activo: bool = True
+
+
+def _verificar_admin_preferente(authorization: str | None) -> int:
+    supervisor_id = _verificar_supervisor(authorization)
+    if not linea_preferente.puede_administrar(supervisor.obtener_alcance(supervisor_id)):
+        raise HTTPException(status_code=403, detail="La Línea Preferente no está entre tus campañas")
+    return supervisor_id
+
+
+@app.get("/supervisor/linea-preferente")
+def lp_listar(authorization: str | None = Header(None)):
+    _verificar_admin_preferente(authorization)
+    try:
+        contactos = linea_preferente.listar()
+    except Exception:  # noqa: BLE001
+        logger.exception("Línea Preferente: no se pudo listar")
+        raise HTTPException(status_code=503, detail="Falta ejecutar migracion_linea_preferente.sql en la base de datos.")
+    return {"contactos": contactos, "tipos": linea_preferente.TIPOS, "url_app": f"{_URL_PUBLICA}/preferente"}
+
+
+@app.post("/supervisor/linea-preferente")
+def lp_guardar(datos: ContactoPreferente, authorization: str | None = Header(None)):
+    supervisor_id = _verificar_admin_preferente(authorization)
+    r = linea_preferente.guardar(datos.model_dump() if hasattr(datos, "model_dump") else datos.dict(), supervisor_id)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo") or "No se pudo guardar.")
+    return r
+
+
+@app.delete("/supervisor/linea-preferente/{contacto_id}")
+def lp_eliminar(contacto_id: int, authorization: str | None = Header(None)):
+    _verificar_admin_preferente(authorization)
+    if not linea_preferente.eliminar(contacto_id):
+        raise HTTPException(status_code=404, detail="El contacto ya no existe.")
+    return {"ok": True}
+
+
+@app.post("/supervisor/linea-preferente/{contacto_id}/sms")
+def lp_enviar_sms(contacto_id: int, authorization: str | None = Header(None)):
+    """SMS al contacto con el enlace para instalar la PWA de la Línea Preferente."""
+    supervisor_id = _verificar_admin_preferente(authorization)
+    c = linea_preferente.obtener(contacto_id)
+    if not c:
+        raise HTTPException(status_code=404, detail="El contacto ya no existe.")
+    if not c["activo"]:
+        raise HTTPException(status_code=400, detail="El contacto está desactivado.")
+    plantilla = (supervisor.obtener_configuracion("mensaje_sms_linea_preferente")
+                 or MENSAJES_AUTOMATICOS["mensaje_sms_linea_preferente"]["default"])
+    link = f"{_URL_PUBLICA}/preferente"
+    texto = plantilla.replace("{{LINK}}", link) if "{{LINK}}" in plantilla else f"{plantilla} {link}"
+    if not enviar_sms_danaconnect("51" + c["celular"], texto, "linea_preferente", None, enviado_por=supervisor_id):
+        raise HTTPException(status_code=502, detail="No se pudo enviar el SMS. Inténtalo de nuevo en un momento.")
+    return {"ok": True}
+
+
 class NodoUpdate(BaseModel):
     texto: str | None = None
     opciones: list | None = None
@@ -7368,6 +7528,14 @@ MENSAJES_AUTOMATICOS = {
     "mensaje_sms_invitacion": {
         "etiqueta": 'SMS que se manda a un número NUEVO (que todavía no ha iniciado conversación) para invitarlo a escribirnos por el webchat. Usa {{LINK}} para el enlace al chat, que es siempre https://sanitasperu.com/?ac=1 (obligatorio en el texto)',
         "default": "Sanitas: te invitamos a escribirnos por nuestro chat. Ingresa aquí y te atendemos: {{LINK}}",
+    },
+    "alerta_linea_preferente_min": {
+        "etiqueta": "Línea Preferente: minutos que una conversación puede seguir en cola o sin primera respuesta del asesor antes de alertar a los supervisores de la campaña (se repite cada tantos minutos mientras nadie la atienda). 0 = apagada",
+        "default": "3",
+    },
+    "mensaje_sms_linea_preferente": {
+        "etiqueta": "Línea Preferente: SMS con el enlace para instalar la app (botón 📲 del mantenimiento de contactos). Usa {{LINK}} para el enlace. Sin tildes ni emojis el SMS admite 160 caracteres",
+        "default": "Sanitas: ya tienes acceso a la Linea Preferente. Ingresa aqui e instala el app en tu celular: {{LINK}}",
     },
     "alerta_primera_respuesta_min": {
         "etiqueta": "Alerta de primera respuesta: minutos desde la asignación sin que el asesor escriba (la bienvenida automática no cuenta) para avisarle a él y a los supervisores. 0 = apagada",

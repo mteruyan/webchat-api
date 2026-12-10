@@ -1238,7 +1238,8 @@ def filtrar_evento(evento: dict, alcance):
         if "campanas" in p:
             out["campanas"] = [c for c in p["campanas"] if c.get("id") in alcance["ids"]]
         return {**evento, "payload": out}
-    if tipo == "alerta_primera_respuesta":
+    if tipo in ("alerta_primera_respuesta", "alerta_preferente"):
+        # alerta_preferente: Línea Preferente sin atender (solo los supervisores que tienen esa campaña).
         items = [i for i in (p.get("items") or []) if i.get("campana_id") in alcance["ids"]]
         return {**evento, "payload": {**p, "items": items}} if items else None
     if tipo == "horarios_actuales":

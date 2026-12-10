@@ -17,6 +17,10 @@
   const script = document.currentScript;
   const API_BASE = (script && script.dataset.apiBase) || "";
   const LOGO_URL = (script && script.dataset.logo) || "";
+  // Línea Preferente (PWA /preferente): data-canal="preferente". Usa su propia llave de sesión, para no mezclarse
+  // con una conversación del chat general abierta en el mismo navegador.
+  const CANAL = ((script && script.dataset.canal) || "").toLowerCase() === "preferente" ? "preferente" : "";
+  const CLAVE_SESION = CANAL ? "sanitas_webchat_sesion_preferente" : "sanitas_webchat_sesion";
   const WS_BASE = API_BASE.replace(/^https/, "wss").replace(/^http/, "ws");
 
   if (!API_BASE) {
@@ -28,7 +32,19 @@
   // Tokens de marca — un solo lugar para ajustar cuando Miguel confirme
   // el hex exacto y el logo definitivo.
   // ---------------------------------------------------------------------
-  const TOKENS = {
+  const TOKENS = CANAL ? {
+    // Línea Preferente: azul noche + dorado (más sobrio y exclusivo que el chat general).
+    azul: "#0B2A4F",
+    azulOscuro: "#06162C",
+    verde: "#D4AF5A",
+    fondo: "#F6F4EF",
+    texto: "#14223A",
+    textoSuave: "#5E6878",
+    burbujaUsuario: "#EFE6D1",
+    burbujaBot: "#FFFFFF",
+    borde: "#E4DFD3",
+    checkLeido: "#2F7FD8",
+  } : {
     azul: "#0A4C8C",
     azulOscuro: "#073A6B",
     verde: "#2FB88B",
@@ -856,6 +872,37 @@
       bottom: calc(12px * var(--k, 1)); right: calc(12px * var(--k, 1));
     }
   `;
+  if (CANAL) {
+    // Línea Preferente: acabado premium sobre el mismo chat (tipografía, filete dorado, burbujas con relieve suave).
+    style.textContent += `
+      .panel { font-family: "Plus Jakarta Sans", -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; }
+      .cabecera { background: linear-gradient(150deg, #10335E 0%, #0B2A4F 45%, #06162C 100%);
+        border-bottom: 1px solid rgba(212,175,90,.55); box-shadow: 0 6px 18px rgba(6,22,44,.25); padding-top: 14px; padding-bottom: 14px; }
+      .cabecera .lp-marca { width: 36px; height: 36px; flex-shrink: 0; border-radius: 10px; display: block;
+        box-shadow: 0 0 0 1px rgba(212,175,90,.6), 0 2px 8px rgba(0,0,0,.25); }
+      .cabecera .titulo { font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, "Noto Serif", serif;
+        font-weight: 600; font-size: 17px; letter-spacing: .3px; }
+      .cabecera .titulo .lp-sub { display: block; font-family: "Plus Jakarta Sans", -apple-system, "Segoe UI", Roboto, sans-serif;
+        font-size: 10px; font-weight: 600; letter-spacing: 1.6px; text-transform: uppercase; color: #D4AF5A; margin-top: 1px;
+        white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      .pie button:disabled { background: #D8D2C4; }
+      .cabecera .titulo { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+      :host(.movil) .cabecera .titulo { font-size: 16px; }
+      :host(.movil) .cabecera .titulo .lp-sub { display: none; }
+      .sep-dia span, .fecha-flotante { background: #FFFFFF; color: #5E6878; border: 1px solid #E4DFD3; }
+      .cabecera .estado { font-size: 11.5px; opacity: .8; }
+      .cuerpo { background: linear-gradient(180deg, #F6F4EF 0%, #F3F1EB 100%); }
+      .msg { border-radius: 16px; }
+      .msg.bot { border: 1px solid #ECE7DB; box-shadow: 0 1px 2px rgba(20,34,58,.06); }
+      .msg.usuario { box-shadow: 0 1px 2px rgba(20,34,58,.08); }
+      .opciones button { border: 1px solid #D4AF5A; color: #0B2A4F; background: #FFFFFF; font-weight: 600;
+        box-shadow: 0 1px 2px rgba(20,34,58,.06); }
+      .opciones button:hover, .opciones button:focus-visible { background: #FBF6EA; border-color: #B8923A; }
+      .pie { border-top-color: #E4DFD3; }
+      .pie textarea.texto-input:focus { border-color: #D4AF5A; box-shadow: 0 0 0 3px rgba(212,175,90,.18); }
+      .pie button.enviar:not(:disabled):not(.grabando) { background: linear-gradient(150deg, #10335E, #06162C); }
+    `;
+  }
   root.appendChild(style);
 
   root.innerHTML += `
@@ -873,8 +920,9 @@
     <div class="panel">
       <div class="cabecera">
         ${LOGO_URL ? `<img src="${LOGO_URL}" alt="Sanitas" />` : ""}
+        ${CANAL ? `<img class="lp-marca" src="${API_BASE}/preferente/icon-192.png" alt="" />` : ""}
         <div class="info">
-          <div class="titulo">Sofi, tu asistente virtual</div>
+          <div class="titulo">${CANAL ? 'Línea Preferente<span class="lp-sub">Sanitas · 24 horas</span>' : "Sofi, tu asistente virtual"}</div>
           <div class="estado"><span class="dot"></span><span class="estado-texto">Conectando...</span></div>
         </div>
         <button class="maximizar" type="button" aria-label="Maximizar ventana" title="Maximizar ventana" aria-pressed="false">
@@ -1308,7 +1356,7 @@
       dispId = (crypto.randomUUID ? crypto.randomUUID() : "d" + Date.now().toString(36) + Math.random().toString(36).slice(2, 12));
       try { localStorage.setItem("sofi_dispositivo_id", dispId); } catch (e) { return; }
     }
-    const token = () => { try { return localStorage.getItem("sanitas_webchat_sesion") || null; } catch (e) { return null; } };
+    const token = () => { try { return localStorage.getItem(CLAVE_SESION) || null; } catch (e) { return null; } };
     const urlAbrir = () => window.location.origin + window.location.pathname + "?ac=1";
     const post = (ruta, cuerpo) => fetch(API_BASE + ruta, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo) });
     const b64aU8 = (b64) => {
@@ -1934,7 +1982,7 @@
     const tokenDirecto = params.get("ad");      // enlace directo a una campaña/asesor, enviado por SMS desde el panel
     if (tokenDirecto) origenApertura = "enlace_directo";
     if (tokenEnlace) {
-      localStorage.setItem("sanitas_webchat_sesion", tokenEnlace);
+      localStorage.setItem(CLAVE_SESION, tokenEnlace);
     }
     if (codigoTraspaso) {
       // Llegó escaneando el QR: canjea el código (un solo uso) por la sesión de la
@@ -1944,7 +1992,7 @@
         method: "POST", headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ codigo: codigoTraspaso }),
       }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-        .then((d) => { localStorage.setItem("sanitas_webchat_sesion", d.sesion_token); abrirPanel(); })
+        .then((d) => { localStorage.setItem(CLAVE_SESION, d.sesion_token); abrirPanel(); })
         .catch(() => {
           abrirPanel();
           setTimeout(() => agregarMensaje(
@@ -1957,9 +2005,9 @@
       // el servidor pone el archivo en la conversación apenas se conecta.
       fetch(`${API_BASE}/widget/archivo-enlace/canjear`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: tokenArchivoSms, sesion_token: localStorage.getItem("sanitas_webchat_sesion") || null }),
+        body: JSON.stringify({ token: tokenArchivoSms, sesion_token: localStorage.getItem(CLAVE_SESION) || null }),
       }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-        .then((d) => { localStorage.setItem("sanitas_webchat_sesion", d.sesion_token); abrirPanel(); })
+        .then((d) => { localStorage.setItem(CLAVE_SESION, d.sesion_token); abrirPanel(); })
         .catch(() => {
           abrirPanel();
           setTimeout(() => agregarMensaje(
@@ -1972,9 +2020,9 @@
       // lo deriva a la campaña/asesor elegido (o le muestra el mensaje de fuera de horario).
       fetch(`${API_BASE}/widget/enlace-directo/canjear`, {
         method: "POST", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: tokenDirecto, sesion_token: localStorage.getItem("sanitas_webchat_sesion") || null }),
+        body: JSON.stringify({ token: tokenDirecto, sesion_token: localStorage.getItem(CLAVE_SESION) || null }),
       }).then((r) => (r.ok ? r.json() : Promise.reject(r.status)))
-        .then((d) => { localStorage.setItem("sanitas_webchat_sesion", d.sesion_token); abrirPanel(); })
+        .then((d) => { localStorage.setItem(CLAVE_SESION, d.sesion_token); abrirPanel(); })
         .catch(() => {
           abrirPanel();
           setTimeout(() => agregarMensaje(
@@ -2970,7 +3018,7 @@
       modoEncuestaSms = null;
       $panel.classList.remove("modo-encuesta");
       try {
-        if (sesionEncuestaSms && !localStorage.getItem("sanitas_webchat_sesion")) localStorage.setItem("sanitas_webchat_sesion", sesionEncuestaSms);
+        if (sesionEncuestaSms && !localStorage.getItem(CLAVE_SESION)) localStorage.setItem(CLAVE_SESION, sesionEncuestaSms);
       } catch (e) { /* sin almacenamiento */ }
       origenApertura = "enlace_sms";
       card.remove();
@@ -3189,6 +3237,7 @@
     try {
       if ((window.matchMedia && window.matchMedia("(display-mode: standalone)").matches) || navigator.standalone) return true;
     } catch (e) { /* nada */ }
+    if (CANAL) return true;   // PWA de la Línea Preferente: no se promociona el app de Sofi
     return /^\/app(\/|$)/.test(window.location.pathname);
   }
   function esIphone() {
@@ -4138,10 +4187,13 @@
     // Si el navegador bloquea el almacenamiento, al reconectar se usa la llave que ya teníamos en memoria
     // (si no, cada reconexión abriría una conversación nueva).
     let sesionToken = "";
-    try { sesionToken = localStorage.getItem("sanitas_webchat_sesion") || ""; } catch (e) { /* bloqueado */ }
+    try { sesionToken = localStorage.getItem(CLAVE_SESION) || ""; } catch (e) { /* bloqueado */ }
     if (!sesionToken && sesionTokenActual) sesionToken = sesionTokenActual;
     sesionTokenActual = sesionToken;
-    const url = `${WS_BASE}/ws/widget${sesionToken ? "?sesion_token=" + encodeURIComponent(sesionToken) : ""}`;
+    const parametrosWs = [];
+    if (sesionToken) parametrosWs.push("sesion_token=" + encodeURIComponent(sesionToken));
+    if (CANAL) parametrosWs.push("canal=" + CANAL);
+    const url = `${WS_BASE}/ws/widget${parametrosWs.length ? "?" + parametrosWs.join("&") : ""}`;
     ws = new WebSocket(url);
     const esteWs = ws;   // para no confundir el cierre tardío de una conexión vieja con la actual
 
@@ -4259,7 +4311,7 @@
         case "cambiar_sesion":
           // Esta persona (mismo celular) ya tenía una conversación abierta desde otro navegador o enlace:
           // se guarda esa llave y se reconecta con ella; el servidor devuelve su historial.
-          try { localStorage.setItem("sanitas_webchat_sesion", p.sesion_token); } catch (e) { /* queda en memoria */ }
+          try { localStorage.setItem(CLAVE_SESION, p.sesion_token); } catch (e) { /* queda en memoria */ }
           sesionTokenActual = p.sesion_token;
           avisoUnion = p.aviso || "";
           $estadoTexto.textContent = "Recuperando tu conversación…";
@@ -4296,7 +4348,7 @@
           setTimeout(reportarVisibilidad, 0);
           $infoGuardada.classList.add("visible");
           if (!guardadaMostradaAlAbrir) { guardadaMostradaAlAbrir = true; mostrarGuardada(); }
-          try { localStorage.setItem("sanitas_webchat_sesion", p.sesion_token); } catch (e) { /* bloqueado: queda en memoria */ }
+          try { localStorage.setItem(CLAVE_SESION, p.sesion_token); } catch (e) { /* bloqueado: queda en memoria */ }
           sesionTokenActual = p.sesion_token;
           conversacionIdActual = p.conversacion_id;
           resetPrevio();

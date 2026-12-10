@@ -317,7 +317,8 @@ async def reintentar_cola(manager) -> int:
                        WHERE ac.campana_id = c.campana_id
                          AND (SELECT count(*) FROM conversaciones x
                               WHERE x.asesor_id = a.id AND x.estado = 'asignada') < a.max_conversaciones_simultaneas)
-                   ORDER BY c.entrada_cola ASC
+                   -- La Línea Preferente (brokers, RR.HH., Postventa) se atiende antes que el resto de la cola.
+                   ORDER BY (c.campana_id = (SELECT id FROM campanas WHERE codigo = 'linea_preferente')) DESC NULLS LAST, c.entrada_cola ASC
                    LIMIT 50""")
             ids = [r[0] for r in cur.fetchall()]
         conn.rollback()
@@ -450,7 +451,8 @@ async def asignar_desde_cola_para_asesor(asesor_id: int, manager):
                 """SELECT c.id, c.campana_id FROM conversaciones c
                    JOIN asesor_campanas ac ON ac.campana_id = c.campana_id AND ac.asesor_id = %s
                    WHERE c.estado = 'en_cola'
-                   ORDER BY c.entrada_cola ASC
+                   -- La Línea Preferente primero; dentro de cada grupo, FIFO.
+                   ORDER BY (c.campana_id = (SELECT id FROM campanas WHERE codigo = 'linea_preferente')) DESC NULLS LAST, c.entrada_cola ASC
                    LIMIT %s""",
                 (asesor_id, cupo_libre),
             )

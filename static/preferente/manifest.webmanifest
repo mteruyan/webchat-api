@@ -1,0 +1,33 @@
+{
+  "name": "Sanitas Perú — Línea Preferente",
+  "short_name": "Sanitas Preferente",
+  "description": "Línea Preferente de Sanitas Perú para brokers, empresas clientes y Postventa. Atención 24 horas.",
+  "id": "/preferente",
+  "start_url": "/preferente",
+  "scope": "/preferente",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#06162C",
+  "theme_color": "#06162C",
+  "lang": "es-PE",
+  "icons": [
+    {
+      "src": "/preferente/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/preferente/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/preferente/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ]
+}

@@ -33,6 +33,7 @@ import supervisor
 import archivos_cliente
 import planes
 import cartas_tarifas
+import linea_preferente
 from api_handlers import (
     validar_horario_consultas, consulta_doi, listar_distritos, update_doi_distrito,
     seleccionar_direccion, registrar_direccion, crear_doi_nuevo, procesar_receta, trae_escoge,
@@ -653,6 +654,9 @@ def _avanzar(cur, conversacion_id: int, nodo_actual: str, variables: dict) -> li
                 resultado = archivos_cliente.accion_archivo_previo(cur, conversacion_id, variables)
             elif accion_config.get("api") == "sofi_filtro":
                 resultado = _sofi_filtro(cur, conversacion_id, variables, parametros)
+            elif accion_config.get("api") == "lp_buscar_contacto":
+                # Línea Preferente: ¿el celular validado está en la lista de aprobados? (usa el cursor del turno)
+                resultado = linea_preferente.accion_buscar_contacto(cur, parametros, variables)
             elif accion_config.get("api") == "plan_buscar":
                 resultado = planes.accion_buscar(cur, conversacion_id, variables)
             elif accion_config.get("api") == "plan_solicitar":
@@ -698,6 +702,12 @@ def _avanzar(cur, conversacion_id: int, nodo_actual: str, variables: dict) -> li
                 # abierta (abrió el chat desde otro navegador o volvió a tocar el SMS), se le une a esa.
                 eventos.append({"type": "_celular_verificado", "payload": {"celular": variables.get("CELULAR")}})
             nodo_actual = nodo["siguiente_codigo"]
+            if (accion_config.get("api") == "validar_sms_otp" and resultado.get("status") == 200
+                    and variables.get(linea_preferente.VARIABLE_CANAL) == "si"):
+                # Línea Preferente (PWA /preferente): tras validar el celular no sigue al menú general, va a buscar
+                # el número en la lista de aprobados. Sin código ("No me llega el código") no se entra.
+                nodo_actual = (linea_preferente.NODO_SIN_VERIFICAR if variables.get("OTP_METODO") == "sin_verificar"
+                               else linea_preferente.NODO_VERIFICADO)
 
         elif tipo == "condicion":
             nodo_actual = evaluar_condiciones(nodo["condiciones"] or [], variables)
