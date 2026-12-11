@@ -253,7 +253,8 @@ def _candidatos(cur, m: dict, ahora: datetime) -> list[dict]:
     cur.execute(
         """SELECT e.id, e.respondida_en, e.satisfaccion, e.facilidad, e.dificultad, e.dificultad_otra, e.mejoras,
                   e.mejora_otra, e.comentario, e.conversacion_id, COALESCE(cam.nombre, ''), COALESCE(a.nombre_display, ''),
-                  u.id, u.nombre, COALESCE(NULLIF(u.telefono, ''), c.variables_sesion->>'CELULAR')
+                  u.id, COALESCE(NULLIF(u.nombre, ''), c.variables_sesion->>'NOMBRE_USUARIO'),
+                  COALESCE(NULLIF(u.telefono, ''), c.variables_sesion->>'CELULAR')
            FROM encuestas_satisfaccion e
            JOIN usuarios_webchat u ON u.id = e.usuario_id
            JOIN conversaciones c ON c.id = e.conversacion_id
@@ -570,7 +571,8 @@ def _caso_dict(f) -> dict:
 _SQL_CASOS = """
     SELECT k.id, k.tipo, k.estado, k.nota, k.atendido_en, ad.nombre_display, k.creado_en,
            e.id, e.respondida_en, e.satisfaccion, e.dificultad, e.dificultad_otra, e.mejoras, e.mejora_otra, e.comentario,
-           e.conversacion_id, COALESCE(cam.nombre, ''), COALESCE(a.nombre_display, ''), u.nombre,
+           e.conversacion_id, COALESCE(cam.nombre, ''), COALESCE(a.nombre_display, ''),
+           COALESCE(NULLIF(u.nombre, ''), c.variables_sesion->>'NOMBRE_USUARIO'),
            COALESCE(NULLIF(u.telefono, ''), c.variables_sesion->>'CELULAR'), mj.titulo
     FROM encuesta_casos k
     JOIN encuestas_satisfaccion e ON e.id = k.encuesta_id
@@ -644,8 +646,10 @@ def _comentario_util(com) -> bool:
 
 def _crear_agradecimientos(cur, plantilla: str, visible_desde_fn, filtro: str, params: list) -> int:
     cur.execute(
-        f"""SELECT e.id, e.usuario_id, u.nombre, e.respondida_en, e.comentario
+        f"""SELECT e.id, e.usuario_id, COALESCE(NULLIF(u.nombre, ''), c.variables_sesion->>'NOMBRE_USUARIO'),
+                   e.respondida_en, e.comentario
             FROM encuestas_satisfaccion e JOIN usuarios_webchat u ON u.id = e.usuario_id
+            LEFT JOIN conversaciones c ON c.id = e.conversacion_id
             WHERE e.respondida_en IS NOT NULL AND e.satisfaccion >= 4 AND e.comentario IS NOT NULL AND {filtro}
               AND NOT EXISTS (SELECT 1 FROM encuesta_seguimientos s WHERE s.encuesta_id = e.id AND s.tipo = 'agradecimiento')
               -- un agradecimiento por persona cada 30 días (aunque responda varias encuestas), y no si en la última

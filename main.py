@@ -2203,7 +2203,7 @@ def _obtener_info_conversacion(conversacion_id: int) -> dict | None:
     try:
         with conn.cursor() as cur:
             cur.execute(
-                """SELECT u.nombre, u.telefono, u.dni, c.estado, cam.nombre,
+                f"""SELECT {_U_NOMBRE}, {_U_TELEFONO}, {_U_DNI}, c.estado, cam.nombre,
                           c.iniciado_en, c.cerrado_en, a.nombre_display, et.nombre
                    FROM conversaciones c
                    JOIN usuarios_webchat u ON u.id = c.usuario_id
@@ -2561,6 +2561,11 @@ async def _cerrar_y_notificar(conversacion_id: int, etiqueta_cierre_id, cerrado_
 # capturaron en esa conversación (variables_sesion).
 _SQL_TEL_CONV = r"right(regexp_replace(COALESCE(NULLIF(u.telefono, ''), c.variables_sesion->>'CELULAR', ''), '\D', '', 'g'), 9)"
 _SQL_DNI_CONV = r"regexp_replace(COALESCE(NULLIF(u.dni, ''), c.variables_sesion->>'DNI', ''), '\D', '', 'g')"
+# Nombre / celular / DNI para MOSTRAR: la ficha del usuario y, si está vacía (p. ej. borró sus datos con "No soy
+# yo"), lo que capturó el bot en ESA conversación. Requieren los alias u (usuarios_webchat) y c (conversaciones).
+_U_NOMBRE = "COALESCE(NULLIF(u.nombre, ''), c.variables_sesion->>'NOMBRE_USUARIO')"
+_U_TELEFONO = "COALESCE(NULLIF(u.telefono, ''), c.variables_sesion->>'CELULAR')"
+_U_DNI = "COALESCE(NULLIF(u.dni, ''), c.variables_sesion->>'DNI')"
 
 
 # Conversación SALIENTE = la abrió un SMS que le mandamos (invitación, enlace directo, enlace de sesión o archivo);
@@ -2866,6 +2871,21 @@ async def _notificar_validaciones(supervisor_id: int | None = None):
         await manager.enviar_a_todos_supervisores(evento)
     else:
         await manager.enviar_a_supervisor(supervisor_id, evento)
+
+
+async def _avisar_si_asesor_ausente(conversacion_id, estado, asesor_id, websocket):
+    """El cliente acaba de escribir en una conversación asignada: si su asesor está desconectado o en pausa, se le
+    avisa con la opción de esperarle u (si hay alguien disponible en la campaña) pedir otro asesor."""
+    if estado != "asignada" or not asesor_id:
+        return
+    aviso = await asyncio.to_thread(asignacion.revisar_asesor_ausente, conversacion_id, asesor_id)
+    if not aviso:
+        return
+    await websocket.send_json({"type": "asesor_ausente", "payload": aviso})
+    await manager.notificar_escuchas(conversacion_id, {
+        "type": "mensaje_conversacion",
+        "payload": {"conversacion_id": conversacion_id, "emisor_tipo": "bot", "texto": aviso["texto"]},
+    })
 
 
 def _guardar_mensaje_usuario(conversacion_id: int, texto: str, respondido_a_id: int | None = None) -> int:
@@ -3877,6 +3897,14 @@ async def ws_widget(websocket: WebSocket, sesion_token: str | None = None, canal
                         await websocket.send_json({"type": "resultado_busqueda", "payload": resultado})
                         continue
 
+                    if tipo == "elegir_ante_ausencia":
+                        # Respuesta al aviso "tu asesor no está": esperarle o que lo atienda otro de la campaña
+                        resultado = await asignacion.elegir_ante_ausencia(
+                            conversacion_id, str(payload.get("accion") or ""), manager)
+                        if resultado.get("texto"):
+                            await websocket.send_json({"type": "mensaje_bot", "payload": {"texto": resultado["texto"]}})
+                        continue
+
                     if tipo == "aviso_turno":
                         await asyncio.to_thread(espera_cola.pedir_aviso, conversacion_id, bool(payload.get("pedir", True)))
                         await _enviar_espera(conversacion_id, websocket)
@@ -3955,6 +3983,19 @@ async def ws_widget(websocket: WebSocket, sesion_token: str | None = None, canal
                         continue
 
                     if tipo == "reiniciar_datos":
+                        # Con un asesor atendiendo (o en cola) NO se borran los datos: la ficha quedaría vacía y la
+                        # conversación seguiría abierta sin nombre/celular (caso conv. #35285). Se le explica al
+                        # cliente y se le redibuja la pantalla (un widget antiguo la limpia antes de pedir el borrado).
+                        fila_estado = await asyncio.to_thread(_obtener_estado_conversacion, conversacion_id) \
+                            if conversacion_id else None
+                        if fila_estado and fila_estado[0] in ("en_cola", "asignada"):
+                            logger.info("reiniciar_datos ignorado: conversacion %s en estado %s",
+                                        conversacion_id, fila_estado[0])
+                            await arrancar(conversacion_id, False, fila_estado[0])
+                            await websocket.send_json({"type": "mensaje_bot", "payload": {
+                                "texto": "ℹ️ No puedes cambiar tus datos mientras un asesor te atiende. "
+                                         "Podrás hacerlo cuando termine la conversación."}})
+                            continue
                         await asyncio.to_thread(_limpiar_datos_usuario, nuevo_token)
                         manager.disconnect_widget(conversacion_id)
                         conversacion_id, estado_actual, es_nueva = await _crear_o_reanudar_async(nuevo_token)
@@ -4226,6 +4267,7 @@ async def ws_widget(websocket: WebSocket, sesion_token: str | None = None, canal
                             "payload": {"conversacion_id": conversacion_id, "emisor_tipo": "usuario", "texto": texto,
                                         "mensaje_id": mensaje_id, "respondido_a": respondido_a},
                         })
+                        await _avisar_si_asesor_ausente(conversacion_id, estado, asesor_id, websocket)
 
                     elif tipo == "archivo_subido":
                         # Igual que mensaje_usuario pero para un archivo: al asesor le llega
@@ -4261,6 +4303,7 @@ async def ws_widget(websocket: WebSocket, sesion_token: str | None = None, canal
                                         "texto": "📎 Archivo enviado", "ruta": ruta,
                                         "mensaje_id": mensaje_id, "respondido_a": respondido_a},
                         })
+                        await _avisar_si_asesor_ausente(conversacion_id, estado, asesor_id, websocket)
                         # Si sigue en_cola (sin asesor_id todavía), el mensaje queda guardado
                         # en el historial y el asesor lo verá al asignarse — no se pierde,
                         # pero no hay entrega en vivo hasta que haya asignación.
@@ -8623,8 +8666,8 @@ async def _entregar_siniestralidad(e: dict):
                                    "n_documento", "dependientes", "firmado", "alerta", "estado_conv", "formato",
                                    "texto_asesor")}
     aviso["en_conversacion"] = bool(e.get("mensaje_id")) and e.get("estado_conv") == "asignada"
-    if (not e.get("asesor_id") or e.get("formato") == "AFILIACION") and e.get("solicitud_id"):
-        # Trámite de autoservicio (o constancia de afiliación): el cliente firmó -> pasa a «por atender» en la pestaña Tareas del backoffice.
+    if (not e.get("asesor_id") or e.get("formato") in siniestralidad.FORMATOS_SIEMPRE_BACKOFFICE) and e.get("solicitud_id"):
+        # Trámite de autoservicio (o constancia de afiliación/desafiliación): el cliente firmó -> pasa a «por atender» en la pestaña Tareas del backoffice.
         with contextlib.suppress(Exception):
             await _plan_asignar_y_avisar()   # por si nadie lo tenía asignado todavía
             bo = await asyncio.to_thread(siniestralidad.asesor_backoffice_de, e["solicitud_id"])
@@ -8673,8 +8716,8 @@ async def _siniestralidad_asesor(tipo: str, payload: dict, asesor_id: int) -> di
                                                                   siniestralidad.formato_de(r.get("formato"))]["titulo"]}})
     if r.get("ok"):
         r["bandeja"] = await asyncio.to_thread(siniestralidad.bandeja_asesor, asesor_id)
-        if siniestralidad.formato_de(payload.get("formato")) == "AFILIACION":
-            await _plan_asignar_y_avisar()   # la constancia de afiliación le llega como tarea al backoffice
+        if siniestralidad.formato_de(payload.get("formato")) in siniestralidad.FORMATOS_SIEMPRE_BACKOFFICE:
+            await _plan_asignar_y_avisar()   # las constancias (afiliación/desafiliación) le llegan como tarea al backoffice
     return dict(r, accion="enviar", conversacion_id=conv)
 
 
@@ -8698,8 +8741,8 @@ async def formatos_enviar(request: Request, authorization: str | None = Header(N
     r = await asyncio.to_thread(siniestralidad.enviar_por_correo, asesor_id, datos if isinstance(datos, dict) else {})
     if r.get("ok"):
         r["enviados"] = await asyncio.to_thread(siniestralidad.bandeja_asesor, asesor_id, 15, True)
-        if siniestralidad.formato_de((datos if isinstance(datos, dict) else {}).get("formato")) == "AFILIACION":
-            await _plan_asignar_y_avisar()   # la constancia de afiliación le llega como tarea al backoffice
+        if siniestralidad.formato_de((datos if isinstance(datos, dict) else {}).get("formato")) in siniestralidad.FORMATOS_SIEMPRE_BACKOFFICE:
+            await _plan_asignar_y_avisar()   # las constancias (afiliación/desafiliación) le llegan como tarea al backoffice
     return r
 
 
@@ -9985,7 +10028,7 @@ _SQL_ASESORES_CONV = """COALESCE(
     (SELECT a3.nombre_display FROM asesores a3 WHERE a3.id = c.asesor_id))"""
 
 
-_COLUMNAS_BUSQUEDA = """c.id, u.nombre, u.telefono, u.dni, c.estado, cam.nombre,
+_COLUMNAS_BUSQUEDA = f"""c.id, {_U_NOMBRE}, {_U_TELEFONO}, {_U_DNI}, c.estado, cam.nombre,
                        c.iniciado_en, c.cerrado_en, c.entrada_cola, c.asignado_en,
                        a.nombre_display, et.nombre, """
 
@@ -10054,6 +10097,10 @@ def _buscar_conversaciones_rapida(query: str, campana_ids: list | None = None) -
             if not filas and sufijo:
                 # Número guardado con otro formato (espacios, guiones): se compara por los últimos 9 dígitos.
                 filas = _consulta(cur, "RIGHT(regexp_replace(u.telefono, '[^0-9]', '', 'g'), 9) = %s", (sufijo,))
+            if not filas and sufijo:
+                # Ficha sin celular (p. ej. borró sus datos con "No soy yo"): el que capturó el bot en la conversación.
+                filas = _consulta(cur, "NULLIF(u.telefono, '') IS NULL AND RIGHT(regexp_replace("
+                                       "c.variables_sesion->>'CELULAR', '[^0-9]', '', 'g'), 9) = %s", (sufijo,))
     finally:
         release_connection(conn)
     if not filas and m_doc:
@@ -10089,18 +10136,21 @@ def _buscar_conversaciones(query: str, campana_ids: list | None = None) -> list:
             comodin_dentro = comodin if busca_dentro else None
             cur.execute(
                 """
-                SELECT c.id, u.nombre, u.telefono, u.dni, c.estado, cam.nombre,
+                SELECT c.id, """ + _U_NOMBRE + """, """ + _U_TELEFONO + """, """ + _U_DNI + """, c.estado, cam.nombre,
                        c.iniciado_en, c.cerrado_en, c.entrada_cola, c.asignado_en,
                        a.nombre_display, et.nombre, """ + _SQL_ASESORES_CONV + """, c.origen,
                        (%s::text IS NOT NULL AND c.id <> COALESCE(%s, 0)
-                        AND COALESCE(u.nombre, '') NOT ILIKE %s AND COALESCE(u.telefono, '') NOT ILIKE %s
-                        AND COALESCE(u.dni, '') NOT ILIKE %s) AS dentro
+                        AND COALESCE(""" + _U_NOMBRE + """, '') NOT ILIKE %s
+                        AND COALESCE(""" + _U_TELEFONO + """, '') NOT ILIKE %s
+                        AND COALESCE(""" + _U_DNI + """, '') NOT ILIKE %s) AS dentro
                 FROM conversaciones c
                 JOIN usuarios_webchat u ON u.id = c.usuario_id
                 LEFT JOIN campanas cam ON cam.id = c.campana_id
                 LEFT JOIN asesores a ON a.id = c.asesor_id
                 LEFT JOIN etiquetas_cierre et ON et.id = c.etiqueta_cierre_id
                 WHERE (u.nombre ILIKE %s OR u.telefono ILIKE %s OR u.dni ILIKE %s OR c.id = %s
+                       OR (%s::text IS NOT NULL AND (NULLIF(u.nombre, '') IS NULL OR NULLIF(u.telefono, '') IS NULL)
+                           AND (c.variables_sesion->>'NOMBRE_USUARIO' ILIKE %s OR c.variables_sesion->>'CELULAR' ILIKE %s))
                        OR (%s::text IS NOT NULL AND (
                              c.variables_sesion::text ILIKE %s
                              OR c.id IN (SELECT m.conversacion_id FROM mensajes m
@@ -10111,6 +10161,7 @@ def _buscar_conversaciones(query: str, campana_ids: list | None = None) -> list:
                 """,
                 (comodin_dentro, conv_id_buscado, comodin, comodin, comodin,
                  comodin, comodin, comodin, conv_id_buscado,
+                 comodin, comodin, comodin,
                  comodin_dentro, comodin_dentro, comodin_dentro,
                  campana_ids, campana_ids, conv_id_buscado),
             )
@@ -10154,10 +10205,11 @@ def _buscar_conversaciones_bot(telefono: str, campana_ids: list | None = None) -
             comodin = f"%{telefono}%"
             cur.execute(
                 """
-                SELECT c.id, u.nombre, u.telefono, u.dni, c.estado, c.iniciado_en, c.entrada_cola
+                SELECT c.id, """ + _U_NOMBRE + """, """ + _U_TELEFONO + """, """ + _U_DNI + """,
+                       c.estado, c.iniciado_en, c.entrada_cola
                 FROM conversaciones c
                 JOIN usuarios_webchat u ON u.id = c.usuario_id
-                WHERE c.estado IN ('bot', 'en_cola') AND u.telefono ILIKE %s
+                WHERE c.estado IN ('bot', 'en_cola') AND """ + _U_TELEFONO + """ ILIKE %s
                   -- Supervisor de campaña: las de sus campañas y, además, las que siguen en el bot SIN campaña
                   -- (todavía no eligieron o no llegan a una), para poder ayudarlas (p. ej. validar el celular).
                   AND (%s::int[] IS NULL OR c.campana_id = ANY(%s::int[])

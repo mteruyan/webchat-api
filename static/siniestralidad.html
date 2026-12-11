@@ -493,7 +493,11 @@ details.reglas li { margin-bottom: 6px; }
   var base = '/siniestralidad/' + encodeURIComponent(token);
   var info = null;            // datos del servidor
   var formato = 'SINIESTRALIDAD';
+  // Constancias (afiliación y desafiliación): mismo formulario que siniestralidad, cambia la palabra.
+  var CONSTANCIAS = { AFILIACION: 'afiliación', CONST_DESAFILIACION: 'desafiliación' };
+  var constancia = '';   // 'afiliación' | 'desafiliación' | '' (no es constancia)
   var PASOS = { SINIESTRALIDAD: ['pasoDoc', 'pasoDatos', 'pasoFirma'], AFILIACION: ['pasoDoc', 'pasoDatos', 'pasoFirma'], LATENCIA: ['pasoDoc', 'pasoDatos', 'pasoFirma'],
+                CONST_DESAFILIACION: ['pasoDoc', 'pasoDatos', 'pasoFirma'],
                 RENOVACION: ['pasoDoc', 'pasoDatos', 'pasoFirma'], DESAFILIACION: ['pasoDoc', 'pasoDatos', 'pasoFirma'],
                 REEMBOLSO: ['pasoDoc', 'pasoDatos', 'pasoPago', 'pasoTipos', 'pasoAdjuntos', 'pasoFirma'] };
   var TODAS = ['pasoDoc', 'pasoDatos', 'pasoPago', 'pasoTipos', 'pasoAdjuntos', 'pasoFirma'];
@@ -584,8 +588,9 @@ details.reglas li { margin-bottom: 6px; }
     document.title = (info.titulo || 'Firma tu documento') + ' - Sanitas Perú';
     $('barraPasos').innerHTML = pasos.map(function () { return '<span></span>'; }).join('');
     pasos.forEach(function (id, i) { var n = $(id).querySelector('.num'); if (n) n.textContent = (i + 1) + '. '; });
-    ['SINIESTRALIDAD', 'LATENCIA', 'RENOVACION', 'DESAFILIACION', 'REEMBOLSO'].forEach(function (f) { $('datos' + f).style.display = f === (formato === 'AFILIACION' ? 'SINIESTRALIDAD' : formato) ? 'block' : 'none'; });
-    if (formato === 'AFILIACION') {
+    constancia = CONSTANCIAS[formato] || '';
+    ['SINIESTRALIDAD', 'LATENCIA', 'RENOVACION', 'DESAFILIACION', 'REEMBOLSO'].forEach(function (f) { $('datos' + f).style.display = f === (constancia ? 'SINIESTRALIDAD' : formato) ? 'block' : 'none'; });
+    if (constancia) {
       $('lblCorreo').textContent = 'Correo donde recibirás tu constancia';
       $('txtDependientes').innerHTML = 'También quiero la constancia de mis <b>dependientes menores de edad</b>.';
     }
@@ -605,8 +610,8 @@ details.reglas li { margin-bottom: 6px; }
       ? 'Leí la constancia y acepto la renovación de mi contrato en los términos indicados.'
       : formato === 'DESAFILIACION'
       ? 'Leí la solicitud y declaro que los datos de los usuarios a desafiliar son verdaderos.'
-      : formato === 'AFILIACION'
-      ? 'Leí la solicitud y la Ley N° 29733 de Protección de Datos Personales, y autorizo a Sanitas Perú S.A. EPS a entregarme mi constancia de afiliación.'
+      : constancia
+      ? 'Leí la solicitud y la Ley N° 29733 de Protección de Datos Personales, y autorizo a Sanitas Perú S.A. EPS a entregarme mi constancia de ' + constancia + '.'
       : (formato === 'REEMBOLSO'
         ? 'Leí la solicitud, las declaraciones y la Ley N° 29733 de Protección de Datos Personales, y declaro que los datos son verdaderos.'
         : 'Leí la autorización y la Ley N° 29733 de Protección de Datos Personales, y autorizo a Sanitas Perú S.A. EPS a entregarme mi reporte de siniestralidad.');
@@ -628,7 +633,7 @@ details.reglas li { margin-bottom: 6px; }
     $('inNumero').value = info.n_documento || '';
     $('inContrato').value = info.contrato || '';
     // Pedido por autoservicio sin contrato: el cliente puede escribirlo (opcional) o dejarlo en blanco.
-    var sinContrato = (formato === 'SINIESTRALIDAD' || formato === 'AFILIACION') && !info.contrato;
+    var sinContrato = (formato === 'SINIESTRALIDAD' || !!constancia) && !info.contrato;
     $('inContrato').readOnly = !sinContrato;
     $('lblContrato').textContent = sinContrato ? 'N° de contrato del plan de salud (opcional)' : 'N° de contrato del plan de salud';
     $('notaContrato').style.display = sinContrato ? 'block' : 'none';
@@ -1597,11 +1602,11 @@ details.reglas li { margin-bottom: 6px; }
       '<p>Señores,<br><b>SANITAS PERÚ S.A. EPS PRESENTE.-</b></p>' +
       '<p>Yo, <b>' + esc(d.nombre.toUpperCase()) + '</b> identificado/a con documento de identidad ' + marca('DNI') + ' DNI, ' +
       marca('CE') + ' CE, ' + marca('OTRO') + ' Otro N° <b>' + esc(d.n_documento.toUpperCase()) + '</b> solicito a la compañía Sanitas Perú S.A. EPS ' +
-      'hacerme entrega de mi ' + (formato === 'AFILIACION' ? 'constancia de afiliación' : 'reporte de siniestralidad') + ' correspondiente al Plan de Salud con contrato N° <b>' + esc(($('inContrato').value.trim() || info.contrato || 'no indicado').toUpperCase()) + '</b>.</p>' +
-      '<p>Asimismo dejo constancia y autorizo la remisión de mi constancia de ' + (formato === 'AFILIACION' ? 'afiliación' : 'siniestralidad') + ' al correo electrónico <b>' + esc(d.correo.toLowerCase()) +
+      'hacerme entrega de mi ' + (constancia ? 'constancia de ' + constancia : 'reporte de siniestralidad') + ' correspondiente al Plan de Salud con contrato N° <b>' + esc(($('inContrato').value.trim() || info.contrato || 'no indicado').toUpperCase()) + '</b>.</p>' +
+      '<p>Asimismo dejo constancia y autorizo la remisión de mi constancia de ' + (constancia || 'siniestralidad') + ' al correo electrónico <b>' + esc(d.correo.toLowerCase()) +
       '</b> para mantener una copia del mismo por no poder recogerlo de forma física.</p>';
     if (d.con_dependientes && d.dependientes.length) {
-      h += '<p>Asimismo requiero que me hagan entrega de ' + (formato === 'AFILIACION' ? 'las constancias de afiliación' : 'los reportes de siniestralidad') + ' de mis dependientes menores de edad con grado de parentesco de <b>' +
+      h += '<p>Asimismo requiero que me hagan entrega de ' + (constancia ? 'las constancias de ' + constancia : 'los reportes de siniestralidad') + ' de mis dependientes menores de edad con grado de parentesco de <b>' +
         esc(d.parentesco.toLowerCase()) + '</b> respecto de mi persona y de los cuales se indican sus datos personales y se adjuntan los documentos de identidad en señal de autorización:</p>' +
         '<table><tr><th>Nombres y apellidos</th><th>N° documento</th></tr>' +
         d.dependientes.map(function (x) { return '<tr><td>' + esc(x.nombre.toUpperCase()) + '</td><td>' + esc(x.n_documento.toUpperCase()) + '</td></tr>'; }).join('') +
@@ -1610,8 +1615,10 @@ details.reglas li { margin-bottom: 6px; }
     h += '<div class="ley"><p><b>Ley N° 29733.- Ley de Protección de Datos Personales</b></p>' +
       '<p>De conformidad en lo establecido en la Ley N° 29733.- Ley de Protección de Datos Personales y su Reglamento, quienes suscriben el presente documento ' +
       'quedan informados y dan su conocimiento libre, previo, expreso, inequívoco e informado a Sanitas Perú S.A. EPS, para la transferencia (entrega) ' +
-      (formato === 'AFILIACION'
-        ? 'de su información personal consistente en sus datos de afiliación y la vigencia de su plan de salud, o a quien el titular designe. ' +
+      (constancia
+        ? (formato === 'CONST_DESAFILIACION'
+            ? 'de su información personal consistente en sus datos de afiliación, la fecha de su desafiliación y el periodo de vigencia que tuvo su plan de salud, o a quien el titular designe. '
+            : 'de su información personal consistente en sus datos de afiliación y la vigencia de su plan de salud, o a quien el titular designe. ') +
           'La información que será entregada será aquella que obre en el poder de Sanitas Perú SA EPS a la fecha de emisión del presente documento.</p></div>'
         : 'sin limitación alguna de su información personal de salud consistente en el detalle de atenciones y diagnósticos médicos, o a quien el titular designe. ' +
           'La información que será entregada será aquella que obre en el poder de Sanitas Perú SA EPS desde el inicio de vigencia de la póliza hasta la emisión ' +
@@ -1707,9 +1714,9 @@ details.reglas li { margin-bottom: 6px; }
             $('textoExito').innerHTML = x.d.autoservicio
               ? 'Nuestro equipo la revisará y te enviará tu reporte de siniestralidad a <b>' + esc(x.d.correo || datos.correo) + '</b>.'
               : 'Tu asesor ya la tiene y te enviará tu reporte de siniestralidad a <b>' + esc(x.d.correo || datos.correo) + '</b>.';
-          } else if (formato === 'AFILIACION') {
+          } else if (constancia) {
             $('tituloExito').textContent = '¡Listo! Recibimos tu solicitud';
-            $('textoExito').innerHTML = 'Nuestro equipo la revisará y te enviará tu constancia de afiliación a <b>' + esc(x.d.correo || datos.correo) + '</b>.';
+            $('textoExito').innerHTML = 'Nuestro equipo la revisará y te enviará tu constancia de ' + constancia + ' a <b>' + esc(x.d.correo || datos.correo) + '</b>.';
           } else if (formato === 'LATENCIA') {
             $('tituloExito').textContent = '¡Listo! Recibimos tu declaración jurada';
             $('textoExito').textContent = x.d.autoservicio ? 'Nuestro equipo la revisará y te contactará si necesita algo más.' : 'Tu asesor ya la tiene y continuará con tu trámite.';

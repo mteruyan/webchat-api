@@ -1319,7 +1319,7 @@ def validar_sms_otp(parametros: dict, variables: dict) -> dict:
 
 def formato_autoservicio(parametros: dict, variables: dict) -> dict:
     """Menú «Trámites Administrativos» del widget (Consultas generales): el cliente pide por sí mismo el formato
-    (reporte de siniestralidad, constancia de afiliación o declaración jurada de latencia). Crea la solicitud SIN asesor y envía el correo con el
+    (reporte de siniestralidad, constancia de afiliación, constancia de desafiliación o declaración jurada de latencia). Crea la solicitud SIN asesor y envía el correo con el
     enlace de firma (el mismo correo de siempre). Con lo que ya sabemos del cliente (nombre, DNI y celular de la
     conversación) el formato llega prellenado. Devuelve {"status", "response": {"ok", "motivo", "vigencia_horas"}}."""
     import siniestralidad   # import local: este módulo se carga antes que siniestralidad
@@ -1329,7 +1329,7 @@ def formato_autoservicio(parametros: dict, variables: dict) -> dict:
         return {"status": 400, "response": {"ok": False, "motivo": "No pudimos identificar tu conversación."}}
     formato = siniestralidad.formato_de(parametros.get("formato"))
     datos = {"formato": formato, "por_correo": True, "por_chat": False, "correo": parametros.get("correo"),
-             "contrato": parametros.get("contrato") if formato in ("SINIESTRALIDAD", "AFILIACION") else ""}
+             "contrato": parametros.get("contrato") if formato in siniestralidad.FORMATOS_REPORTE else ""}
     conn = get_connection()
     try:
         with conn.cursor() as cur:

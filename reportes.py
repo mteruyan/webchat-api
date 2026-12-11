@@ -201,7 +201,9 @@ def generar_reporte(desde: date, hasta: date, etiqueta_rango: str, generado_por:
                 SELECT c.id, c.estado, c.iniciado_en, {opc('entrada_cola')}, c.asignado_en, {opc('cerrado_en')},
                        {opc('cerrado_por')}, {opc('bandera')}, {opc('origen')}, {opc('pagina_origen')},
                        cam.nombre, a.id, a.nombre_display, a.usuario,
-                       u.nombre, u.telefono, u.dni, {opc('ruc', 'u', cols_u)},
+                       COALESCE(NULLIF(u.nombre, ''), c.variables_sesion->>'NOMBRE_USUARIO'),
+                       COALESCE(NULLIF(u.telefono, ''), c.variables_sesion->>'CELULAR'),
+                       COALESCE(NULLIF(u.dni, ''), c.variables_sesion->>'DNI'), {opc('ruc', 'u', cols_u)},
                        et.nombre
                 FROM conversaciones c
                 JOIN usuarios_webchat u ON u.id = c.usuario_id

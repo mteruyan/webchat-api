@@ -3445,6 +3445,8 @@ const FORMATOS_FIRMA = {
     ayuda: 'El cliente sube la foto de su DNI, completa sus datos (y los de sus dependientes menores, si quiere) y firma.' },
   AFILIACION: { titulo: 'Constancia de afiliación', vigencia: 48,
     ayuda: 'El cliente sube la foto de su DNI, completa sus datos (y los de sus dependientes menores, si quiere) y firma. Luego subes la constancia desde Tareas y se le envía por correo.' },
+  CONST_DESAFILIACION: { titulo: 'Constancia de desafiliación', vigencia: 48,
+    ayuda: 'El cliente sube la foto de su DNI, completa sus datos (y los de sus dependientes menores, si quiere) y firma. Luego el backoffice sube la constancia desde Tareas y se le envía por correo.' },
   LATENCIA: { titulo: 'Declaración jurada de latencia', vigencia: 48,
     ayuda: 'El cliente sube la foto de su DNI, indica su domicilio, su último empleador, la fecha de cese y sus aportes a EsSalud, y firma.' },
   RENOVACION: { titulo: 'Constancia de renovación de contrato', vigencia: 48,
@@ -3454,6 +3456,8 @@ const FORMATOS_FIRMA = {
   REEMBOLSO: { titulo: 'Solicitud de reembolso', vigencia: 72,
     ayuda: 'El cliente sube la foto de su DNI, completa los datos del titular y del paciente y la forma de pago, adjunta la hoja 2 llenada por el médico y sus comprobantes (fotos o PDF), y firma.' }
 };
+// Trámites de backoffice que se atienden subiendo una constancia (se envía al cliente por correo)
+const CONSTANCIA_TRAMITE = { AFILIACION: 'afiliación', CONST_DESAFILIACION: 'desafiliación' };
 const ESTADOS_SINIESTRALIDAD = {
   enviado: ['Enviado', '#4A5B70', '#EEF2F6'], abierto: ['Abierto', '#8A5A00', '#FFF4DE'],
   firmado: ['Firmado', '#197A54', '#E3F5EC'], vencido: ['Vencido', '#8A97A6', '#F1F3F5'],
@@ -3475,6 +3479,7 @@ function abrirSiniestralidad() {
       <select id="sinFormato" style="${campo};background:#fff">
         <option value="SINIESTRALIDAD">Autorización de siniestralidad</option>
         <option value="AFILIACION">Constancia de afiliación</option>
+        <option value="CONST_DESAFILIACION">Constancia de desafiliación</option>
         <option value="LATENCIA">Declaración jurada de latencia</option>
         <option value="RENOVACION">Constancia de renovación de contrato</option>
         <option value="DESAFILIACION">Solicitud de desafiliación</option>
@@ -3526,7 +3531,7 @@ function abrirSiniestralidad() {
       const porChat = document.getElementById('sinPorChat').checked;
       const porCorreo = document.getElementById('sinPorCorreo').checked;
       const error = (m) => { estado.style.color = '#C0392B'; estado.textContent = m; };
-      if ((formato === 'SINIESTRALIDAD' || formato === 'AFILIACION' || formato === 'DESAFILIACION') && !contrato) return error('Escribe el N° de contrato.');
+      if ((formato === 'SINIESTRALIDAD' || formato === 'AFILIACION' || formato === 'CONST_DESAFILIACION' || formato === 'DESAFILIACION') && !contrato) return error('Escribe el N° de contrato.');
       if (formato === 'RENOVACION') {
         if (!/^\d{4}$/.test(periodo)) return error('Indica el periodo (año de 4 dígitos, por ejemplo 2027).');
         if (!(Number(incremento) > 0 && Number(incremento) <= 100)) return error('Indica el % de incremento (mayor que 0, por ejemplo 7.5).');
@@ -3572,7 +3577,7 @@ function actualizarFormatoFirma() {
   document.getElementById('sinAyuda').textContent = f.ayuda;
   document.getElementById('sinVigencia').textContent = f.vigencia;
   const fm = document.getElementById('sinFormato').value;
-  document.getElementById('sinCajaContrato').style.display = (fm === 'SINIESTRALIDAD' || fm === 'AFILIACION' || fm === 'DESAFILIACION' || fm === 'RENOVACION') ? '' : 'none';
+  document.getElementById('sinCajaContrato').style.display = (fm === 'SINIESTRALIDAD' || fm === 'AFILIACION' || fm === 'CONST_DESAFILIACION' || fm === 'DESAFILIACION' || fm === 'RENOVACION') ? '' : 'none';
   document.getElementById('sinContratoObl').style.display = fm === 'RENOVACION' ? 'none' : '';
   document.getElementById('sinContratoOpc').style.display = fm === 'RENOVACION' ? '' : 'none';
   document.getElementById('sinCajaRenovacion').style.display = fm === 'RENOVACION' ? 'flex' : 'none';
@@ -4692,7 +4697,7 @@ function pintarTramite() {
   document.getElementById('tramCuando').textContent = 'Pedido ' + desdeHace(t.creado_en) + ' · ' + formatearFechaHoraCompleta(t.creado_en);
   document.getElementById('tramNombre').textContent = t.nombre || '(aún sin nombre)';
   document.getElementById('tramDatos').textContent = [t.n_documento ? 'DNI ' + t.n_documento : '', t.celular ? 'Cel. ' + t.celular : '',
-    t.correo, t.contrato ? 'Contrato ' + t.contrato : ((t.formato === 'SINIESTRALIDAD' || t.formato === 'AFILIACION') ? 'Contrato no indicado' : '')].filter(Boolean).join(' · ');
+    t.correo, t.contrato ? 'Contrato ' + t.contrato : ((t.formato === 'SINIESTRALIDAD' || CONSTANCIA_TRAMITE[t.formato]) ? 'Contrato no indicado' : '')].filter(Boolean).join(' · ');
   const aviso = document.getElementById('tramAviso');
   aviso.style.display = firmado ? 'none' : '';
   aviso.textContent = firmado ? '' : '⏳ El cliente recibió el correo y aún no firma. Cuando lo haga, esta tarea te avisará y podrás atenderla.';
@@ -4700,9 +4705,10 @@ function pintarTramite() {
   const pdf = document.getElementById('tramPdf');
   if (firmado && t.ruta_pdf) { pdf.href = urlArchivo(t.ruta_pdf); pdf.style.display = ''; } else pdf.style.display = 'none';
   document.getElementById('btnTramiteAtendido').disabled = !firmado;
-  document.getElementById('tramReporte').style.display = (firmado && (t.formato === 'SINIESTRALIDAD' || t.formato === 'AFILIACION')) ? '' : 'none';
-  document.getElementById('tramReporteEtiq').textContent = (t.formato === 'AFILIACION' ? 'Constancia de afiliación' : 'Reporte de siniestralidad') + ' del cliente (PDF o imagen, máx. 10 MB)';
-  document.getElementById('btnEnviarReporte').textContent = t.formato === 'AFILIACION' ? '📧 Enviar constancia al cliente' : '📧 Enviar reporte al cliente';
+  const constancia = CONSTANCIA_TRAMITE[t.formato];   // 'afiliación' | 'desafiliación' | undefined
+  document.getElementById('tramReporte').style.display = (firmado && (t.formato === 'SINIESTRALIDAD' || constancia)) ? '' : 'none';
+  document.getElementById('tramReporteEtiq').textContent = (constancia ? 'Constancia de ' + constancia : 'Reporte de siniestralidad') + ' del cliente (PDF o imagen, máx. 10 MB)';
+  document.getElementById('btnEnviarReporte').textContent = constancia ? '📧 Enviar constancia al cliente' : '📧 Enviar reporte al cliente';
   document.getElementById('btnEnviarReporte').disabled = false;
   document.getElementById('tramAyuda').textContent = firmado
     ? 'Al marcarlo como atendido sale de tus tareas y queda registrado para el supervisor.'

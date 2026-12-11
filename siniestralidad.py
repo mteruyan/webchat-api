@@ -3,7 +3,9 @@
 Formatos (FORMATOS): SINIESTRALIDAD (autorización de entrega de reporte de siniestros), LATENCIA (declaración
 jurada de latencia), REEMBOLSO (solicitud de reembolso: datos, forma de pago, la hoja 2 llenada por el médico y
 los comprobantes), RENOVACION (constancia de aceptación de renovación de contrato: el asesor define el periodo y el
-% de incremento) y DESAFILIACION (solicitud de desafiliación: el cliente indica los usuarios a desafiliar).
+% de incremento), DESAFILIACION (solicitud de desafiliación: el cliente indica los usuarios a desafiliar) y
+CONST_DESAFILIACION (solicitud de constancia de desafiliación: igual que la constancia de afiliación, la atiende el
+backoffice subiendo la constancia, que se envía al cliente por correo).
 Todos comparten la tabla, el enlace /siniestralidad/<token>, la foto del documento y la firma.
 Los datos que define el asesor (periodo e incremento de la renovación) se guardan en la columna datos al crear el
 enlace y se completan con lo que firma el cliente (no hace falta migración).
@@ -65,6 +67,7 @@ MAX_REPORTE_BYTES = 10 * 1024 * 1024
 NOMBRE_FORMATO_CORREO = {
     "SINIESTRALIDAD": "Autorización de Siniestralidad",
     "AFILIACION": "Constancia de Afiliación",
+    "CONST_DESAFILIACION": "Constancia de Desafiliación",
     "LATENCIA": "Declaración jurada de latencia",
     "RENOVACION": "Constancia de renovación de contrato",
     "DESAFILIACION": "Solicitud de Desafiliación",
@@ -84,6 +87,8 @@ FORMATOS = {
                        "vigencia_horas": 48, "archivo": "Autorizacion_siniestralidad"},
     "AFILIACION": {"titulo": "Solicitud de constancia de afiliación", "corto": "Afiliación",
                    "vigencia_horas": 48, "archivo": "Solicitud_constancia_afiliacion"},
+    "CONST_DESAFILIACION": {"titulo": "Solicitud de constancia de desafiliación", "corto": "Const. desafiliación",
+                            "vigencia_horas": 48, "archivo": "Solicitud_constancia_desafiliacion"},
     "LATENCIA": {"titulo": "Declaración jurada de latencia", "corto": "Latencia",
                  "vigencia_horas": 48, "archivo": "Declaracion_jurada_latencia"},
     "REEMBOLSO": {"titulo": "Solicitud de reembolso", "corto": "Reembolso",
@@ -95,9 +100,23 @@ FORMATOS = {
 }
 # Formatos que se atienden en backoffice subiendo un documento que se envía al cliente por correo (Danaconnect 622182)
 # y que comparten el formulario de siniestralidad (titular + dependientes + contrato).
-FORMATOS_REPORTE = ("SINIESTRALIDAD", "AFILIACION")
-ASUNTO_POR_FORMATO = {"SINIESTRALIDAD": "Solicitud de Siniestralidad", "AFILIACION": "Constancia de Afiliación"}
-FORMATOS_AUTOSERVICIO = ("SINIESTRALIDAD", "AFILIACION", "LATENCIA")   # los que el cliente puede pedir solo (widget)
+FORMATOS_REPORTE = ("SINIESTRALIDAD", "AFILIACION", "CONST_DESAFILIACION")
+ASUNTO_POR_FORMATO = {"SINIESTRALIDAD": "Solicitud de Siniestralidad", "AFILIACION": "Constancia de Afiliación",
+                      "CONST_DESAFILIACION": "Constancia de Desafiliación"}
+FORMATOS_AUTOSERVICIO = ("SINIESTRALIDAD", "AFILIACION", "CONST_DESAFILIACION", "LATENCIA")   # el cliente los pide solo (widget)
+# Constancias: pasan SIEMPRE por backoffice (aunque las envíe un asesor) y comparten el formulario de siniestralidad.
+# Textos de cada una para el PDF, la página de firma y los mensajes.
+CONSTANCIAS = {
+    "AFILIACION": {"nombre": "afiliación",
+                   "ley": "de su información personal consistente en sus datos de afiliación y la vigencia de su plan de "
+                          "salud, o a quien el titular designe."},
+    "CONST_DESAFILIACION": {"nombre": "desafiliación",
+                            "ley": "de su información personal consistente en sus datos de afiliación, la fecha de su "
+                                   "desafiliación y el periodo de vigencia que tuvo su plan de salud, o a quien el "
+                                   "titular designe."},
+}
+FORMATOS_SIEMPRE_BACKOFFICE = tuple(CONSTANCIAS)
+SQL_FORMATOS_BACKOFFICE = "(" + ", ".join(f"'{f}'" for f in FORMATOS_SIEMPRE_BACKOFFICE) + ")"   # para "formato IN ..." 
 MAX_AUTOSERVICIO_DIA = 5       # enlaces por autoservicio por conversación (y por correo) cada 24 horas
 MAX_DESAFILIAR = 5             # usuarios que el cliente puede indicar en una solicitud de desafiliación
 # Reembolso: documentos del checklist según el tipo de reembolso (fotos o PDF). Catálogo y reglas: reembolso_reglas.py
@@ -564,7 +583,7 @@ def enviar_reporte(staff_id: int, sid, ruta: str, nombre_archivo: str = "") -> d
     formato, estado, nombre, correo, datos, ya = fila
     d = datos if isinstance(datos, dict) else {}
     if formato_de(formato) not in FORMATOS_REPORTE:
-        return {"ok": False, "motivo": "Este envío es solo para siniestralidad y constancia de afiliación."}
+        return {"ok": False, "motivo": "Este envío es solo para siniestralidad y constancias de afiliación o desafiliación."}
     if estado != "firmado":
         return {"ok": False, "motivo": "El cliente aún no firma la solicitud."}
     correo = (d.get("correo") or correo or "").strip()
@@ -836,9 +855,10 @@ def listar_seguimiento(estado: str = "", formato: str = "", origen: str = "", q:
 # ---------------------------------------------------------------------------
 CAMPANA_BACKOFFICE = "backoffice"
 # Tarea abierta de un trámite: lo pidió el cliente (sin asesor), no está atendido y sigue vivo (firmado, o con enlace vigente).
-# Pasan por backoffice: lo que pide el cliente solo (autoservicio) y la constancia de afiliación, aunque la envíe un asesor.
-_ES_TRAMITE = "(s.asesor_id IS NULL OR s.formato = 'AFILIACION')"
-_TRAMITE_ABIERTO = """(s.asesor_id IS NULL OR s.formato = 'AFILIACION') AND s.atendido_en IS NULL AND s.estado IN ('enviado', 'abierto', 'firmado')
+# Pasan por backoffice: lo que pide el cliente solo (autoservicio) y las constancias (afiliación y desafiliación),
+# aunque las envíe un asesor.
+_ES_TRAMITE = f"(s.asesor_id IS NULL OR s.formato IN {SQL_FORMATOS_BACKOFFICE})"
+_TRAMITE_ABIERTO = _ES_TRAMITE + """ AND s.atendido_en IS NULL AND s.estado IN ('enviado', 'abierto', 'firmado')
                       AND (s.estado = 'firmado' OR s.vence_en > now())"""
 
 
@@ -854,7 +874,7 @@ def asignar_tramites_pendientes() -> set:
                             ORDER BY s.creado_en FOR UPDATE SKIP LOCKED""")
             pendientes = [r[0] for r in cur.fetchall()]
             for sid in pendientes:
-                cur.execute("""SELECT a.id
+                cur.execute(f"""SELECT a.id
                                FROM asesores a
                                JOIN asesor_campanas ac ON ac.asesor_id = a.id
                                JOIN campanas c ON c.id = ac.campana_id AND c.codigo = %s
@@ -864,7 +884,7 @@ def asignar_tramites_pendientes() -> set:
                                ORDER BY (SELECT count(*) FROM solicitudes_plan t
                                           WHERE t.asesor_id = a.id AND t.estado IN ('asignada', 'procesando'))
                                       + (SELECT count(*) FROM solicitudes_siniestralidad t
-                                          WHERE t.bo_asesor_id = a.id AND (t.asesor_id IS NULL OR t.formato = 'AFILIACION') AND t.atendido_en IS NULL
+                                          WHERE t.bo_asesor_id = a.id AND (t.asesor_id IS NULL OR t.formato IN {SQL_FORMATOS_BACKOFFICE}) AND t.atendido_en IS NULL
                                             AND t.estado IN ('enviado', 'abierto', 'firmado')),
                                         a.id
                                LIMIT 1""", (CAMPANA_BACKOFFICE,))
@@ -1109,8 +1129,8 @@ def texto_chat(url: str, vence: str, formato: str = "SINIESTRALIDAD") -> str:
         return ("📄 Para tramitar la desafiliación necesitamos tu *Solicitud de Desafiliación* firmada. Complétala aquí "
                 "desde tu celular (toma unos 3 minutos): sube la foto de tu documento, indica a quiénes se desafilia "
                 f"y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
-    if formato == "AFILIACION":
-        return ("📄 Para enviarte tu constancia de afiliación necesitamos tu solicitud firmada. "
+    if formato in CONSTANCIAS:
+        return (f"📄 Para enviarte tu constancia de {CONSTANCIAS[formato]['nombre']} necesitamos tu solicitud firmada. "
                 "Complétala aquí desde tu celular (toma unos 2 minutos): sube la foto de tu documento, "
                 f"revisa tus datos y firma en la pantalla.\n{url}\nEl enlace vence el {vence}.")
     return ("📄 Para enviarte tu reporte de siniestralidad necesitamos tu autorización firmada. "
@@ -2084,8 +2104,8 @@ def firmar(token: str, formulario: dict, firma_png: bytes, ip: str, agente: str)
                     elif formato == "DESAFILIACION":
                         texto = ("✅ Recibimos tu Solicitud de Desafiliación firmada. "
                                  + cierre_cliente)
-                    elif formato == "AFILIACION":
-                        texto = ("✅ Recibimos tu solicitud de constancia de afiliación firmada "
+                    elif formato in CONSTANCIAS:
+                        texto = (f"✅ Recibimos tu solicitud de constancia de {CONSTANCIAS[formato]['nombre']} firmada "
                                  f"({'contrato N° ' + contrato_final if contrato_final else 'contrato no indicado'}). "
                                  + cierre_cliente)
                     else:
@@ -2159,8 +2179,10 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
         ancho = 4.6 * cm
         h.append(RLImage(LOGO, width=ancho, height=ancho * hh / w, hAlign="LEFT"))
         h.append(Spacer(1, 10))
-    afil = formato == "AFILIACION"
-    h.append(Paragraph("SOLICITUD DE CONSTANCIA DE AFILIACIÓN" if afil
+    cons = CONSTANCIAS.get(formato)   # constancia de afiliación o de desafiliación (None = siniestralidad)
+    afil = cons is not None
+    nom = cons["nombre"] if cons else ""
+    h.append(Paragraph(f"SOLICITUD DE CONSTANCIA DE {nom.upper()}" if afil
                        else "AUTORIZACIÓN DE ENTREGA DE REPORTE DE SINIESTROS SALUD", titulo))
     h.append(Paragraph(f"{_esc(datos['ciudad'])}, {fecha_larga}", derecha))
     h.append(Spacer(1, 10))
@@ -2170,19 +2192,19 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
     h.append(Paragraph(
         f"Yo, {b(datos['nombre'])} identificado/a con documento de identidad {marca['DNI']}&nbsp;DNI, {marca['CE']}&nbsp;CE, "
         f"{marca['OTRO']}&nbsp;Otro N°&nbsp;{b(datos['n_documento'])} solicito a la compañía Sanitas Perú S.A. EPS hacerme "
-        + (f"entrega de mi constancia de afiliación correspondiente al Plan de Salud con contrato N° {b(contrato or 'no indicado')}."
+        + (f"entrega de mi constancia de {nom} correspondiente al Plan de Salud con contrato N° {b(contrato or 'no indicado')}."
            if afil else
            f"entrega de mi reporte de siniestralidad correspondiente al Plan de Salud con contrato N° {b(contrato or 'no indicado')}."),
         base))
     h.append(Spacer(1, 8))
     h.append(Paragraph(
         "Asimismo dejo constancia y autorizo la remisión de mi constancia de "
-        + ("afiliación" if afil else "siniestralidad") + " al correo electrónico "
+        + (nom if afil else "siniestralidad") + " al correo electrónico "
         f"{b(datos['correo'])} para mantener una copia del mismo por no poder recogerlo de forma física.", base))
     if datos["dependientes"]:
         h.append(Spacer(1, 8))
         h.append(Paragraph(
-            "Asimismo requiero que me hagan entrega de " + ("las constancias de afiliación" if afil else "los reportes de siniestralidad")
+            "Asimismo requiero que me hagan entrega de " + (f"las constancias de {nom}" if afil else "los reportes de siniestralidad")
             + " de mis dependientes menores de "
             f"edad con grado de parentesco de {b(datos['parentesco'])} respecto de mi persona y de los cuales se "
             "indican sus datos personales y se adjuntan los documentos de identidad en señal de autorización:", base))
@@ -2202,8 +2224,7 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
         "De conformidad en lo establecido en la Ley N° 29733.- Ley de Protección de Datos Personales y su Reglamento, "
         "quienes suscriben el presente documento quedan informados y dan su conocimiento libre, previo, expreso, "
         "inequívoco e informado a Sanitas Perú S.A. EPS, para la transferencia (entrega) "
-        + ("de su información personal consistente en sus datos de afiliación y la vigencia de su plan de salud, o a "
-           "quien el titular designe. La información que será entregada será aquella que obre en el poder de Sanitas "
+        + (cons["ley"] + " La información que será entregada será aquella que obre en el poder de Sanitas "
            "Perú SA EPS a la fecha de emisión del presente documento."
            if afil else
            "sin limitación alguna de su información personal de salud consistente en el detalle de atenciones y "
@@ -2250,7 +2271,7 @@ def generar_pdf(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora
     salida = io.BytesIO()
     doc = SimpleDocTemplate(salida, pagesize=A4, leftMargin=2.3 * cm, rightMargin=2.3 * cm, topMargin=1.6 * cm,
                             bottomMargin=1.6 * cm,
-                            title=("Solicitud de constancia de afiliación" if afil
+                            title=(f"Solicitud de constancia de {nom}" if afil
                                    else "Autorización de entrega de reporte de siniestros salud"),
                             author="Sanitas Perú S.A. EPS")
     doc.build(h)

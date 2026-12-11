@@ -15,7 +15,7 @@
     anulado:   ['Anulado', '#8A97A6', '#F1F3F5']
   };
   var ORDEN = ['pendiente', 'abierto', 'firmado', 'atendido', 'vencido', 'anulado'];
-  var FORMATOS = [['', 'Todos los formatos'], ['SINIESTRALIDAD', 'Siniestralidad'], ['AFILIACION', 'Afiliación'], ['LATENCIA', 'Latencia'],
+  var FORMATOS = [['', 'Todos los formatos'], ['SINIESTRALIDAD', 'Siniestralidad'], ['AFILIACION', 'Afiliación'], ['CONST_DESAFILIACION', 'Const. desafiliación'], ['LATENCIA', 'Latencia'],
                   ['REEMBOLSO', 'Reembolso'], ['RENOVACION', 'Renovación'], ['DESAFILIACION', 'Desafiliación']];
   var CAMPO = 'padding:8px 10px;border:1px solid #C9D6E4;border-radius:8px;font-size:13px;font-family:inherit;background:#fff;box-sizing:border-box';
 

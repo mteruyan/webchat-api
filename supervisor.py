@@ -6,6 +6,7 @@ etiquetas de cierre, y notificaciones para la consola de supervisor.
 from datetime import datetime, timezone, timedelta
 from db import get_connection, release_connection
 import auth
+from siniestralidad import SQL_FORMATOS_BACKOFFICE
 
 LIMA_TZ = timezone(timedelta(hours=-5))
 
@@ -143,16 +144,16 @@ def _sumar_tareas_backoffice(cur, resultado: dict, inicio, asesor_ids=None):
                                           AND asesor_id IS NOT NULL {filtro_plan} GROUP BY asesor_id"""),
         ("tareas_bo_pendientes", f"""SELECT bo_asesor_id, COUNT(*) FROM solicitudes_siniestralidad
                                      WHERE estado = 'firmado' AND atendido_en IS NULL AND bo_asesor_id IS NOT NULL
-                                       AND (asesor_id IS NULL OR formato = 'AFILIACION') {filtro_tram}
+                                       AND (asesor_id IS NULL OR formato IN {SQL_FORMATOS_BACKOFFICE}) {filtro_tram}
                                      GROUP BY bo_asesor_id"""),
         ("tareas_bo_esperando_firma", f"""SELECT bo_asesor_id, COUNT(*) FROM solicitudes_siniestralidad
                                           WHERE estado IN ('enviado', 'abierto') AND vence_en > now()
                                             AND atendido_en IS NULL AND bo_asesor_id IS NOT NULL
-                                            AND (asesor_id IS NULL OR formato = 'AFILIACION') {filtro_tram}
+                                            AND (asesor_id IS NULL OR formato IN {SQL_FORMATOS_BACKOFFICE}) {filtro_tram}
                                           GROUP BY bo_asesor_id"""),
         ("tareas_bo_atendidas_hoy", f"""SELECT atendido_por, COUNT(*) FROM solicitudes_siniestralidad
                                         WHERE atendido_en >= %(inicio)s AND atendido_por IS NOT NULL
-                                          AND (asesor_id IS NULL OR formato = 'AFILIACION') {filtro_aten}
+                                          AND (asesor_id IS NULL OR formato IN {SQL_FORMATOS_BACKOFFICE}) {filtro_aten}
                                         GROUP BY atendido_por"""),
     )
     for clave, sql in consultas:

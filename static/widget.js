@@ -710,12 +710,12 @@
     .pegado-overlay .peg-botones button { flex: 1; border-radius: 10px; padding: 11px; font-size: calc(14px + var(--fs, 0px)); font-family: inherit; cursor: pointer; }
     .pegado-overlay .peg-cancelar { background: white; color: ${TOKENS.azul}; border: 1.5px solid ${TOKENS.azul}; }
     .pegado-overlay .peg-enviar { background: ${TOKENS.azul}; color: white; border: none; font-weight: 700; }
-    .acciones-cierre { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
-    .acciones-cierre button {
+    .acciones-cierre, .acciones-ausente { display: flex; flex-direction: column; gap: 6px; margin: 10px 0; }
+    .acciones-cierre button, .acciones-ausente button {
       background: white; color: ${TOKENS.azul}; border: 1.5px solid ${TOKENS.azul};
       border-radius: 10px; padding: 9px 14px; font-size: 13.5px; cursor: pointer;
     }
-    .acciones-cierre button.secundario { color: ${TOKENS.textoSuave}; border-color: ${TOKENS.borde}; font-size: 12.5px; }
+    .acciones-cierre button.secundario, .acciones-ausente button.secundario { color: ${TOKENS.textoSuave}; border-color: ${TOKENS.borde}; font-size: 12.5px; }
     .retomar { background: #F1F7FD; border: 1.5px solid ${TOKENS.azul}; border-radius: 12px; padding: 12px 14px; margin: 10px 0; }
     .retomar p { margin: 0 0 8px; font-size: calc(13.5px + var(--fs, 0px)); line-height: 1.45; color: ${TOKENS.texto}; }
     .retomar button { display: block; width: 100%; background: ${TOKENS.azul}; color: white; border: none; border-radius: 10px;
@@ -2950,7 +2950,16 @@
 
   // "Hola de nuevo": si el navegador ya fue reconocido, una barra discreta sobre
   // el chat muestra el nombre y permite borrar los datos con "No soy yo".
+  // Mientras está en cola o con un asesor la barra se oculta (no se pueden borrar los datos a media atención);
+  // vuelve a mostrarse cuando la conversación regresa al bot o se cierra.
+  let nombreNoSoyYo = "";
+  function conAsesor() { return atendidoPorAsesor || esperandoAsesor; }
   function mostrarNoSoyYo(nombre) {
+    nombreNoSoyYo = nombre || "";
+    pintarNoSoyYo();
+  }
+  function pintarNoSoyYo() {
+    const nombre = conAsesor() ? "" : nombreNoSoyYo;
     let barra = root.querySelector(".no-soy-yo");
     if (!nombre) {
       if (barra) barra.remove();
@@ -2969,7 +2978,9 @@
     btn.textContent = "No soy yo";
     btn.title = "Olvidar mis datos en este navegador";
     btn.onclick = () => {
+      if (conAsesor()) { barra.remove(); return; }
       barra.remove();
+      nombreNoSoyYo = "";
       $cuerpo.innerHTML = "";
       enviar({ type: "reiniciar_datos", payload: {} });
     };
@@ -3573,12 +3584,47 @@
     btnCambiarDatos.textContent = "🧹 Cambiar mis datos (nombre/celular)";
     btnCambiarDatos.onclick = () => {
       cont.remove();
+      if (conAsesor()) {   // botón viejo de un cierre anterior: ya hay otra conversación en curso
+        agregarMensaje("ℹ️ No puedes cambiar tus datos mientras un asesor te atiende. Podrás hacerlo cuando termine la conversación.", "sistema");
+        scrollAlFinal();
+        return;
+      }
       $cuerpo.innerHTML = "";
       enviar({ type: "reiniciar_datos", payload: {} });
     };
 
     cont.appendChild(btnNueva);
     cont.appendChild(btnCambiarDatos);
+    $cuerpo.appendChild(cont);
+    scrollAlFinal();
+  }
+
+  // Aviso "tu asesor no está" (desconectado o en pausa): el cliente elige esperarle o, si hay alguien disponible
+  // en la misma campaña, que lo atienda otro asesor. Los botones son de un solo uso y se quitan si la
+  // conversación cambia (reasignada, devuelta al bot o cerrada).
+  function quitarAccionesAusente() {
+    $cuerpo.querySelectorAll(".acciones-ausente").forEach((el) => el.remove());
+  }
+  function mostrarAvisoAusente(p) {
+    quitarAccionesAusente();
+    agregarMensaje(p.texto, "bot");
+    const cont = document.createElement("div");
+    cont.className = "acciones-ausente";
+    const elegir = (accion) => {
+      cont.remove();
+      enviar({ type: "elegir_ante_ausencia", payload: { accion: accion } });
+    };
+    const btnEsperar = document.createElement("button");
+    btnEsperar.textContent = `⏳ Esperar a ${p.asesor_nombre || "mi asesor"}`;
+    btnEsperar.onclick = () => elegir("esperar");
+    if (p.puede_reasignar) {
+      const btnOtro = document.createElement("button");
+      btnOtro.textContent = "🔄 Que me atienda otro asesor";
+      btnOtro.onclick = () => elegir("reasignar");
+      cont.appendChild(btnOtro);
+      btnEsperar.className = "secundario";
+    }
+    cont.appendChild(btnEsperar);
     $cuerpo.appendChild(cont);
     scrollAlFinal();
   }
@@ -4517,9 +4563,14 @@
           atendidoPorAsesor = false;
           esperandoAsesor = true;
           actualizarIconoEnviar();
+          pintarNoSoyYo();
+          break;
+        case "asesor_ausente":
+          mostrarAvisoAusente(p);
           break;
         case "asignado":
           quitarEsperaCola();
+          quitarAccionesAusente();
           $estadoTexto.textContent = `Con ${p.asesor_nombre}`;
           if (!volviendoDeReposo) agregarMensaje(`✅ Te está atendiendo ${p.asesor_nombre}`, "sistema");
           volviendoDeReposo = false;
@@ -4527,11 +4578,13 @@
           atendidoPorAsesor = true;
           esperandoAsesor = false;
           actualizarIconoEnviar();
+          pintarNoSoyYo();
           break;
         case "devuelto_al_bot":
           // El asesor la pasó a una opción del menú (p. ej. "Entrega de medicamentos"): vuelve a
           // atenderla el bot, que manda enseguida los mensajes de esa opción.
           quitarEsperaCola();
+          quitarAccionesAusente();
           ocultarGuardada();
           $infoGuardada.classList.remove("visible");
           $estadoTexto.textContent = "En línea";
@@ -4540,9 +4593,11 @@
           atendidoPorAsesor = false;
           esperandoAsesor = false;
           actualizarIconoEnviar();
+          pintarNoSoyYo();
           break;
         case "conversacion_cerrada":
           quitarEsperaCola();
+          quitarAccionesAusente();
           ocultarGuardada();
           $infoGuardada.classList.remove("visible");
           agregarMensaje("— Conversación finalizada —", "sistema");
@@ -4552,6 +4607,7 @@
           atendidoPorAsesor = false;
           esperandoAsesor = false;
           actualizarIconoEnviar();
+          pintarNoSoyYo();
           break;
       }
     };

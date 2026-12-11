@@ -16,11 +16,15 @@ Reglas:
   entrada_cola dentro de cada campaña.
 - Además de asignarse al derivar y cuando la asesora se conecta, sale de pausa o cierra, main.py llama a
   reintentar_cola() cada 30 s como red de seguridad.
+- Asesor ausente: si el cliente escribe en una conversación asignada y su asesor está desconectado (hace más de
+  GRACIA_DESCONEXION_SEG) o en pausa, se le avisa y puede esperarlo o pedir que lo atienda otra persona de la misma
+  campaña (revisar_asesor_ausente / reasignar_por_ausencia). El aviso no se repite antes de REPETIR_AVISO_AUSENTE_MIN.
 
 `manager` es la instancia de ConnectionManager de main.py — se pasa como parámetro
 para evitar import circular (asignacion.py no importa main.py).
 """
 
+import asyncio
 import json
 import logging
 from datetime import datetime, timezone, timedelta
@@ -119,12 +123,15 @@ def _asignar(cur, conversacion_id: int, asesor_id: int):
 
 
 async def transferir_conversacion(conversacion_id: int, asesor_destino_id: int, manager,
-                                   asesor_solicitante_id: int = None) -> dict:
+                                   asesor_solicitante_id: int = None, por_ausencia: bool = False) -> dict:
     """Pasa una conversación YA asignada de un asesor a otro que esté conectado
     y con cupo libre. Se usa tanto desde la consola de asesor (transfiere una
     de las suyas — asesor_solicitante_id valida que sea dueño) como desde la
     de supervisor (puede transferir cualquiera, sin esa validación).
+    por_ausencia=True (el cliente pidió otro asesor porque el suyo no estaba): además se le manda el saludo de
+    bienvenida de la nueva asesora y se reinicia el aviso de asesor ausente.
     Devuelve {"ok": True, ...} o {"ok": False, "motivo": "..."}."""
+    texto_bienvenida = None
     if not conversacion_id or not asesor_destino_id:
         return {"ok": False, "motivo": "Faltan datos para transferir."}
 
@@ -177,14 +184,26 @@ async def transferir_conversacion(conversacion_id: int, asesor_destino_id: int, 
             _asignar(cur, conversacion_id, asesor_destino_id)
 
             texto_sistema = (
-                f"🔀 Conversación transferida de {nombre_origen} a {nombre_destino}."
-                if nombre_origen else f"🔀 Conversación transferida a {nombre_destino}."
+                f"🔀 Conversación transferida de {nombre_origen} a {_fin(nombre_destino)}"
+                if nombre_origen else f"🔀 Conversación transferida a {_fin(nombre_destino)}"
             )
+            if por_ausencia:
+                texto_sistema += " (el cliente lo pidió porque su asesor no estaba disponible)"
             cur.execute(
                 """INSERT INTO mensajes (conversacion_id, emisor_tipo, tipo_contenido, contenido, enviado_en)
                    VALUES (%s, 'bot', 'texto', %s, %s)""",
                 (conversacion_id, texto_sistema, datetime.now(LIMA_TZ)),
             )
+            if por_ausencia:
+                cur.execute("UPDATE conversaciones SET aviso_ausente_en = NULL WHERE id = %s", (conversacion_id,))
+                texto_bienvenida = supervisor.obtener_configuracion("mensaje_bienvenida_asesor")
+                if texto_bienvenida:
+                    texto_bienvenida = texto_bienvenida.replace("{{ASESOR_NOMBRE}}", nombre_destino)
+                    cur.execute(
+                        """INSERT INTO mensajes (conversacion_id, emisor_tipo, tipo_contenido, contenido, enviado_en)
+                           VALUES (%s, 'bot', 'texto', %s, %s)""",
+                        (conversacion_id, texto_bienvenida, datetime.now(LIMA_TZ)),
+                    )
 
             cur.execute(
                 """SELECT COALESCE(NULLIF(u.nombre,''), c.variables_sesion->>'NOMBRE_USUARIO') AS nombre, COALESCE(NULLIF(u.telefono,''), c.variables_sesion->>'CELULAR') AS telefono, COALESCE(NULLIF(u.dni,''), c.variables_sesion->>'DNI') AS dni, c.entrada_cola, c.asignado_en, c.bandera, c.aviso_inactividad_activo FROM conversaciones c
@@ -213,6 +232,8 @@ async def transferir_conversacion(conversacion_id: int, asesor_destino_id: int, 
     await manager.enviar_a_widget(conversacion_id, {
         "type": "asignado", "payload": {"asesor_nombre": nombre_destino},
     })
+    if texto_bienvenida:
+        await manager.enviar_a_widget(conversacion_id, {"type": "mensaje_bot", "payload": {"texto": texto_bienvenida}})
     await manager.notificar_escuchas(conversacion_id, {
         "type": "mensaje_conversacion",
         "payload": {"conversacion_id": conversacion_id, "emisor_tipo": "bot", "texto": texto_sistema},
@@ -223,6 +244,165 @@ async def transferir_conversacion(conversacion_id: int, asesor_destino_id: int, 
 
     return {"ok": True, "asesor_origen_id": asesor_origen_id, "asesor_destino_id": asesor_destino_id,
             "nombre_destino": nombre_destino}
+
+
+# ---------------------------------------------------------------------------------------------------------------
+# Asesor ausente: el cliente escribe y su asesor ya no está (pausa de almuerzo, fin de turno, se desconectó)
+# ---------------------------------------------------------------------------------------------------------------
+GRACIA_DESCONEXION_SEG = 60        # una recarga de página o un corte breve no cuenta como "desconectado"
+REPETIR_AVISO_AUSENTE_MIN = 30     # si eligió esperar y sigue escribiendo, no se le vuelve a preguntar antes
+
+
+def _fin(nombre: str) -> str:
+    """Nombre seguido de punto final sin duplicarlo ("Virginia C." no queda "Virginia C..")."""
+    return nombre if nombre.endswith(".") else nombre + "."
+
+
+def _estado_asesor(cur, asesor_id: int):
+    """(nombre_display, motivo) con motivo 'desconectado' | 'pausa' | None (disponible)."""
+    cur.execute(
+        """SELECT a.nombre_display, a.en_pausa,
+                  EXISTS (SELECT 1 FROM asesor_sesiones s WHERE s.asesor_id = a.id AND s.desconectado_en IS NULL),
+                  (SELECT MAX(s.desconectado_en) FROM asesor_sesiones s WHERE s.asesor_id = a.id)
+                     > NOW() - make_interval(secs => %s)
+           FROM asesores a WHERE a.id = %s""",
+        (GRACIA_DESCONEXION_SEG, asesor_id),
+    )
+    fila = cur.fetchone()
+    if fila is None:
+        return None, "desconectado"
+    nombre, en_pausa, conectado, recien_desconectado = fila
+    if not conectado:
+        return nombre, (None if recien_desconectado else "desconectado")
+    return nombre, ("pausa" if en_pausa else None)
+
+
+def _hay_reemplazo(cur, campana_id: int, asesor_id: int) -> bool:
+    """¿Hay otra persona de la campaña conectada, sin pausa y con cupo? (mismas reglas que la asignación)."""
+    if not campana_id:
+        return False
+    candidato = _buscar_mejor_asesor(cur, campana_id)
+    return candidato is not None and candidato[0] != asesor_id
+
+
+def revisar_asesor_ausente(conversacion_id: int, asesor_id: int) -> dict | None:
+    """Se llama cuando el cliente escribe en una conversación asignada. Si su asesor está desconectado o en
+    pausa (y no se le avisó hace poco), deja constancia en la conversación y devuelve los datos del aviso:
+    {"asesor_nombre", "motivo", "puede_reasignar", "texto"}. Si el asesor está disponible devuelve None."""
+    if not conversacion_id or not asesor_id:
+        return None
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """SELECT estado, asesor_id, campana_id,
+                          COALESCE(aviso_ausente_en, '-infinity') > NOW() - make_interval(mins => %s)
+                   FROM conversaciones WHERE id = %s FOR UPDATE""",
+                (REPETIR_AVISO_AUSENTE_MIN, conversacion_id),
+            )
+            fila = cur.fetchone()
+            if fila is None or fila[0] != "asignada" or fila[1] != asesor_id or fila[3]:
+                conn.rollback()
+                return None
+            campana_id = fila[2]
+            nombre, motivo = _estado_asesor(cur, asesor_id)
+            if motivo is None:
+                conn.rollback()
+                return None
+            puede_reasignar = _hay_reemplazo(cur, campana_id, asesor_id)
+            nombre = nombre or "Tu asesor"
+            texto = (f"⏸️ {nombre} está en una pausa en este momento." if motivo == "pausa"
+                     else f"🔌 {nombre} no está conectado(a) en este momento.")
+            texto += (" Puedes esperarle (verá tus mensajes cuando vuelva) o pedir que te atienda otro asesor."
+                      if puede_reasignar else
+                      " Por ahora no hay otro asesor disponible: verá tus mensajes en cuanto vuelva.")
+            cur.execute("UPDATE conversaciones SET aviso_ausente_en = NOW() WHERE id = %s", (conversacion_id,))
+            cur.execute(
+                """INSERT INTO mensajes (conversacion_id, emisor_tipo, tipo_contenido, contenido, enviado_en)
+                   VALUES (%s, 'bot', 'texto', %s, %s)""",
+                (conversacion_id, texto, datetime.now(LIMA_TZ)),
+            )
+        conn.commit()
+        return {"asesor_nombre": nombre, "motivo": motivo, "puede_reasignar": puede_reasignar, "texto": texto}
+    except Exception:  # noqa: BLE001 — el aviso es un extra: nunca debe frenar la entrega del mensaje
+        conn.rollback()
+        logger.exception("revisar_asesor_ausente falló (conversacion %s)", conversacion_id)
+        return None
+    finally:
+        release_connection(conn)
+
+
+def _registrar_texto_bot(conversacion_id: int, texto: str):
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute(
+                """INSERT INTO mensajes (conversacion_id, emisor_tipo, tipo_contenido, contenido, enviado_en)
+                   VALUES (%s, 'bot', 'texto', %s, %s)""",
+                (conversacion_id, texto, datetime.now(LIMA_TZ)),
+            )
+        conn.commit()
+    finally:
+        release_connection(conn)
+
+
+def _preparar_reasignacion(conversacion_id: int):
+    """Vuelve a comprobar todo justo al pedirlo: (estado_resultado, datos)."""
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SELECT estado, asesor_id, campana_id FROM conversaciones WHERE id = %s",
+                        (conversacion_id,))
+            fila = cur.fetchone()
+            if fila is None or fila[0] != "asignada" or not fila[1]:
+                return "no_asignada", None
+            _, asesor_id, campana_id = fila
+            nombre, motivo = _estado_asesor(cur, asesor_id)
+            if motivo is None:
+                return "volvio", {"asesor_nombre": nombre}
+            candidato = _buscar_mejor_asesor(cur, campana_id) if campana_id else None
+            if candidato is None or candidato[0] == asesor_id:
+                return "sin_reemplazo", {"asesor_nombre": nombre}
+            return "ok", {"asesor_origen_id": asesor_id, "asesor_nombre": nombre,
+                          "destino_id": candidato[0], "destino_nombre": candidato[1]}
+    finally:
+        release_connection(conn)
+
+
+async def elegir_ante_ausencia(conversacion_id: int, accion: str, manager) -> dict:
+    """Respuesta del cliente al aviso de asesor ausente. accion: 'esperar' | 'reasignar'.
+    Devuelve {"ok": bool, "texto": str para el widget}."""
+    if accion == "esperar":
+        estado, datos = await asyncio.to_thread(_preparar_reasignacion, conversacion_id)
+        nombre = (datos or {}).get("asesor_nombre") or "tu asesor"
+        texto = f"⏳ Listo, esperaremos a {_fin(nombre)} Verá tus mensajes en cuanto vuelva."
+        await asyncio.to_thread(_registrar_texto_bot, conversacion_id, "⏳ El cliente eligió esperar a su asesor.")
+        await manager.notificar_escuchas(conversacion_id, {
+            "type": "mensaje_conversacion",
+            "payload": {"conversacion_id": conversacion_id, "emisor_tipo": "bot",
+                        "texto": "⏳ El cliente eligió esperar a su asesor."},
+        })
+        return {"ok": True, "texto": texto}
+
+    if accion != "reasignar":
+        return {"ok": False, "texto": ""}
+
+    estado, datos = await asyncio.to_thread(_preparar_reasignacion, conversacion_id)
+    if estado == "no_asignada":
+        return {"ok": False, "texto": "ℹ️ Esta conversación ya no está con un asesor."}
+    if estado == "volvio":
+        return {"ok": False, "texto": f"✅ {datos['asesor_nombre']} ya está disponible y continuará atendiéndote."}
+    if estado == "sin_reemplazo":
+        return {"ok": False, "texto": "😕 En este momento no hay otro asesor disponible. "
+                                      f"{datos['asesor_nombre']} verá tus mensajes en cuanto vuelva."}
+
+    resultado = await transferir_conversacion(conversacion_id, datos["destino_id"], manager, por_ausencia=True)
+    if not resultado.get("ok"):
+        return {"ok": False, "texto": "😕 No pudimos pasar tu conversación a otro asesor. "
+                                      f"{datos['asesor_nombre']} verá tus mensajes en cuanto vuelva."}
+    logger.info("Conversacion %s reasignada por ausencia: asesor %s -> %s", conversacion_id,
+                datos["asesor_origen_id"], datos["destino_id"])
+    return {"ok": True, "texto": ""}
 
 
 async def intentar_asignar_conversacion(conversacion_id: int, manager, silencioso: bool = False) -> dict | None:
