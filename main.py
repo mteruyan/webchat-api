@@ -72,6 +72,7 @@ import siniestralidad
 import reembolso_doc
 import express
 import linea_preferente
+import lp_grupos
 
 LIMA_TZ = timezone(timedelta(hours=-5))
 
@@ -952,6 +953,12 @@ def _autorizar_subida(authorization: str | None, conversacion_id: int | None, se
         staff_id = auth.decodificar_token(authorization[len("Bearer "):])
         if staff_id is not None and _obtener_rol(staff_id) is not None:
             return
+        # Línea Preferente: un miembro del grupo sube un archivo a un tema (conversacion_id de ese tema).
+        contacto = lp_grupos.leer_token(authorization[len("Bearer "):])
+        if contacto is not None:
+            if conversacion_id and lp_grupos.conversacion_de_miembro(contacto, conversacion_id):
+                return
+            raise HTTPException(status_code=403, detail="No autorizado")
     if not conversacion_id or not sesion_token:
         raise HTTPException(status_code=401, detail="No autorizado")
     conn = get_connection()
@@ -1476,6 +1483,8 @@ class ConnectionManager:
             await self._notificar_escuchas_local(d, e)
         elif t == "cerrar":
             await self._cerrar_local((msg.get("x") or {}).get("quien"), d)
+        elif t == "lpg":   # Línea Preferente: evento para los miembros de un grupo conectados aquí
+            await lp_grupos.HUB.a_grupo_local(d, e, (msg.get("x") or {}).get("excluir"))
 
     async def connect_widget(self, conversacion_id: int, ws: WebSocket):
         await ws.accept()
@@ -1595,6 +1604,13 @@ class ConnectionManager:
         bus.presencia("escucha_sup", f"{conversacion_id}:{supervisor_id}", False)
 
     async def enviar_a_widget(self, conversacion_id: int, evento: dict):
+        # Línea Preferente (grupos): la conversación es un tema; no hay widget, lo ve el grupo en la PWA.
+        en_cache, tg = lp_grupos.en_cache(conversacion_id)
+        if not en_cache:
+            tg = await asyncio.to_thread(lp_grupos.tema_de_conversacion, conversacion_id)
+        if tg:
+            await _lp_evento_de_conversacion(tg, conversacion_id, evento)
+            return
         ws = self.widget_connections.get(conversacion_id)
         remoto = None
         if ws:
@@ -7065,6 +7081,354 @@ def lp_enviar_sms(contacto_id: int, authorization: str | None = Header(None)):
     return {"ok": True}
 
 
+# ===========================================================================
+# Línea Preferente con GRUPOS (PWA /preferente tipo WhatsApp) — ver lp_grupos.py
+# Brokers, RR.HH. y Postventa escriben en temas de su grupo; cada tema es una conversación de Sofi Desk.
+# ===========================================================================
+def _lp_contacto(authorization: str | None) -> dict:
+    token = authorization[len("Bearer "):] if authorization and authorization.startswith("Bearer ") else None
+    contacto = lp_grupos.leer_token(token)
+    if not contacto:
+        raise HTTPException(status_code=401, detail="Tu sesión venció. Vuelve a ingresar con tu celular.")
+    return contacto
+
+
+def _lp_sms(celular_51: str, texto: str, texto_registro: str | None = None) -> bool:
+    return enviar_sms_danaconnect(celular_51, texto, "otp", None, texto_registro=texto_registro)
+
+
+def _sin_tildes_sms(texto: str) -> str:
+    """Los SMS sin tildes ni emojis admiten 160 caracteres (alfabeto GSM)."""
+    import unicodedata
+    t = unicodedata.normalize("NFKD", texto or "").encode("ascii", "ignore").decode()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def _lp_sms_invitacion(celular_9: str, grupo: str, quien: str | None, asesor_id: int | None = None) -> bool:
+    link = f"{_URL_PUBLICA}/preferente"
+    de = f"{_sin_tildes_sms(quien)} te agrego" if quien else "Te agregaron"
+    texto = f"Sanitas: {de} al grupo {_sin_tildes_sms(grupo)[:40]} de la Linea Preferente. Ingresa e instala el app: {link}"
+    return enviar_sms_danaconnect("51" + celular_9, texto, "linea_preferente", None, enviado_por=asesor_id)
+
+
+async def _lp_difundir(grupo_id: int, evento: dict, excluir: int | None = None):
+    """A los miembros del grupo conectados a la PWA, en esta instancia y (por el bus) en las demás."""
+    await lp_grupos.HUB.a_grupo_local(grupo_id, evento, excluir)
+    bus.publicar("lpg", grupo_id, evento, excluir=excluir)
+
+
+def _lp_push_sync(tema_id: int, autor: str, excluir_contacto: int | None):
+    try:
+        for contacto_id, usuario_id in lp_grupos.participantes_push(tema_id, excluir_contacto):
+            if lp_grupos.HUB.conectado(contacto_id):
+                continue   # tiene la PWA abierta en esta instancia: ya lo ve en vivo
+            push.avisar_usuario(usuario_id, "lp_mensaje", ctx={"asesor": autor})
+    except Exception:  # noqa: BLE001
+        logger.warning("Línea Preferente: no se pudo mandar el aviso push del tema %s", tema_id, exc_info=True)
+
+
+def _lp_push(tema_id: int, autor: str, excluir_contacto: int | None = None):
+    _tarea_de_fondo(asyncio.to_thread(_lp_push_sync, tema_id, autor, excluir_contacto))
+
+
+async def _lp_evento_de_conversacion(tg: tuple, conversacion_id: int, evento: dict):
+    """Lo que Sofi Desk le manda "al widget" de una conversación de tema (respuesta del asesor, asignación,
+    cierre...) se convierte en un aviso al grupo: la PWA vuelve a pedir lo nuevo de ese tema."""
+    tema_id, grupo_id = tg
+    tipo = evento.get("type")
+    if tipo == "conversacion_cerrada":
+        await asyncio.to_thread(lp_grupos.registrar_cierre, conversacion_id)
+    await _lp_difundir(grupo_id, {"type": "lp_tema", "payload": {"grupo_id": grupo_id, "tema_id": tema_id,
+                                                                  "motivo": tipo}})
+    if tipo in ("mensaje_asesor", "archivo_asesor"):
+        _lp_push(tema_id, (evento.get("payload") or {}).get("asesor_nombre") or "El equipo de turno")
+
+
+async def _lp_entregar(r: dict, contacto: dict):
+    """Tras guardar un mensaje (o un tema nuevo) de un miembro: al asesor, a quien escucha y al grupo.
+    El mensaje ya quedó guardado: si algo de la entrega falla, se registra y la PWA igual recibe "ok" (si no,
+    el miembro reintentaría y duplicaría el tema o el mensaje)."""
+    try:
+        await _lp_entregar_sin_errores(r, contacto)
+    except Exception:  # noqa: BLE001
+        logger.exception("Línea Preferente: falló la entrega en vivo del tema %s (el mensaje sí se guardó)",
+                         r.get("tema_id"))
+
+
+async def _lp_entregar_sin_errores(r: dict, contacto: dict):
+    conv = r["conversacion_id"]
+    if r["nueva"]:
+        await asyncio.to_thread(_registrar_origen, conv, "linea_preferente")
+        try:
+            await asignacion.intentar_asignar_conversacion(conv, manager)
+        except Exception:  # noqa: BLE001 — queda en cola; el reintento periódico la asigna
+            logger.exception("Línea Preferente: no se pudo asignar al instante la conversación %s", conv)
+    else:
+        asesor_id = r.get("asesor_id")
+        if asesor_id and r.get("estado") == "asignada":
+            if await asyncio.to_thread(_limpiar_pausa, conv):
+                await manager.enviar_a_asesor(asesor_id, {"type": "conversacion_reactivada",
+                                                          "payload": {"conversacion_id": conv}})
+            if r.get("ruta"):
+                await manager.enviar_a_asesor(asesor_id, {"type": "archivo_usuario", "payload": {
+                    "conversacion_id": conv, "ruta": r["ruta"], "mensaje_id": r["mensaje_id"], "respondido_a": None}})
+            else:
+                await manager.enviar_a_asesor(asesor_id, {"type": "mensaje_usuario", "payload": {
+                    "conversacion_id": conv, "texto": r["texto_asesor"], "mensaje_id": r["mensaje_id"],
+                    "respondido_a": None}})
+    await manager.notificar_escuchas(conv, {"type": "mensaje_conversacion", "payload": {
+        "conversacion_id": conv, "emisor_tipo": "usuario", "mensaje_id": r["mensaje_id"],
+        "texto": r.get("texto_asesor") or f"📎 Archivo de {contacto['nombre']}", "ruta": r.get("ruta")}})
+    await _lp_difundir(r["grupo_id"], {"type": "lp_tema", "payload": {
+        "grupo_id": r["grupo_id"], "tema_id": r["tema_id"], "motivo": "mensaje_miembro",
+        "nuevo_tema": r.get("nuevo_tema", False)}})
+    _lp_push(r["tema_id"], contacto["nombre"], excluir_contacto=contacto["id"])
+
+
+class LpCodigo(BaseModel):
+    celular: str
+
+
+class LpValidar(BaseModel):
+    celular: str
+    codigo: str
+
+
+class LpTemaNuevo(BaseModel):
+    tipo: str
+    titulo: str | None = None
+    dni_paciente: str | None = None
+    detalle: str | None = None
+
+
+class LpMensaje(BaseModel):
+    texto: str | None = None
+    ruta: str | None = None
+    nombre_archivo: str | None = None
+
+
+class LpGrupoNuevo(BaseModel):
+    nombre: str
+    descripcion: str | None = None
+
+
+class LpMiembro(BaseModel):
+    contacto_existente_id: int | None = None
+    celular: str | None = None
+    nombre: str | None = None
+    tipo: str | None = None
+    empresa: str | None = None
+    cargo: str | None = None
+    enviar_sms: bool = True
+
+
+class LpPush(BaseModel):
+    dispositivo_id: str
+    suscripcion: dict | None = None
+
+
+@app.post("/lp/auth/codigo")
+async def lp_auth_codigo(datos: LpCodigo):
+    r = await asyncio.to_thread(lp_grupos.pedir_codigo, datos.celular, _lp_sms)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    return r
+
+
+@app.post("/lp/auth/validar")
+async def lp_auth_validar(datos: LpValidar):
+    r = await asyncio.to_thread(lp_grupos.validar_codigo, datos.celular, datos.codigo)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    return r
+
+
+@app.get("/lp/yo")
+async def lp_yo(authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    grupos = await asyncio.to_thread(lp_grupos.grupos_de, contacto)
+    return {"contacto": contacto, "grupos": grupos, "es_postventa": lp_grupos.es_postventa(contacto),
+            "tipos_tema": lp_grupos.TIPOS_TEMA, "tipos_contacto": linea_preferente.TIPOS}
+
+
+@app.get("/lp/grupos/{grupo_id}")
+async def lp_grupo(grupo_id: int, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    g = await asyncio.to_thread(lp_grupos.grupo_detalle, contacto, grupo_id)
+    if not g:
+        raise HTTPException(status_code=404, detail="Ya no perteneces a este grupo.")
+    return g
+
+
+@app.post("/lp/grupos")
+async def lp_grupo_crear(datos: LpGrupoNuevo, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    if not lp_grupos.es_postventa(contacto):
+        raise HTTPException(status_code=403, detail="Solo Postventa puede crear grupos.")
+    r = await asyncio.to_thread(lp_grupos.crear_grupo, datos.nombre, datos.descripcion or "", None, contacto["id"])
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    return r
+
+
+@app.post("/lp/grupos/{grupo_id}/miembros")
+async def lp_miembro_agregar(grupo_id: int, datos: LpMiembro, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    if not await asyncio.to_thread(lp_grupos.puede_administrar_grupo, contacto, grupo_id):
+        raise HTTPException(status_code=403, detail="Solo Postventa del grupo puede agregar personas.")
+    d = datos.model_dump() if hasattr(datos, "model_dump") else datos.dict()
+    d.pop("contacto_existente_id", None)   # desde la PWA solo por celular (no se listan todos los contactos)
+    r = await asyncio.to_thread(lp_grupos.agregar_miembro, grupo_id, d, None, contacto["id"])
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    if r["nuevo_en_grupo"] and datos.enviar_sms:
+        r["sms"] = await asyncio.to_thread(_lp_sms_invitacion, r["celular"], r["grupo"], contacto["nombre"])
+    await _lp_difundir(grupo_id, {"type": "lp_grupo", "payload": {"grupo_id": grupo_id}})
+    await lp_grupos.HUB.a_contacto(r["contacto_id"], {"type": "lp_grupos", "payload": {}})
+    return r
+
+
+@app.delete("/lp/grupos/{grupo_id}/miembros/{contacto_id}")
+async def lp_miembro_quitar(grupo_id: int, contacto_id: int, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    if not await asyncio.to_thread(lp_grupos.puede_administrar_grupo, contacto, grupo_id):
+        raise HTTPException(status_code=403, detail="Solo Postventa del grupo puede quitar personas.")
+    if not await asyncio.to_thread(lp_grupos.quitar_miembro, grupo_id, contacto_id):
+        raise HTTPException(status_code=404, detail="Esa persona ya no estaba en el grupo.")
+    await _lp_difundir(grupo_id, {"type": "lp_grupo", "payload": {"grupo_id": grupo_id}})
+    await lp_grupos.HUB.a_contacto(contacto_id, {"type": "lp_grupos", "payload": {}})
+    return {"ok": True}
+
+
+@app.post("/lp/grupos/{grupo_id}/temas")
+async def lp_tema_crear(grupo_id: int, datos: LpTemaNuevo, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    r = await asyncio.to_thread(lp_grupos.crear_tema, contacto, grupo_id, datos.tipo, datos.titulo or "",
+                                datos.dni_paciente or "", datos.detalle or "")
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    r["nuevo_tema"] = True
+    await _lp_entregar(r, contacto)
+    return {"ok": True, "tema_id": r["tema_id"]}
+
+
+@app.get("/lp/temas/{tema_id}/mensajes")
+async def lp_tema_mensajes(tema_id: int, despues_de: int = 0, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    r = await asyncio.to_thread(lp_grupos.mensajes_tema, contacto, tema_id, despues_de)
+    if r is None:
+        raise HTTPException(status_code=404, detail="Ya no tienes acceso a este tema.")
+    if r["mensajes"]:
+        # "Visto por": los demás miembros que tengan este tema abierto actualizan sus checks.
+        await _lp_difundir(r["tema"]["grupo_id"], {"type": "lp_visto", "payload": {
+            "tema_id": tema_id, "contacto_id": contacto["id"], "nombre": contacto["nombre"],
+            "ultimo_mensaje_id": r["mensajes"][-1]["id"]}}, excluir=contacto["id"])
+    return r
+
+
+@app.post("/lp/temas/{tema_id}/mensajes")
+async def lp_tema_escribir(tema_id: int, datos: LpMensaje, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    r = await asyncio.to_thread(lp_grupos.publicar_mensaje, contacto, tema_id, datos.texto, datos.ruta,
+                                datos.nombre_archivo)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    await _lp_entregar(r, contacto)
+    return {"ok": True, "mensaje_id": r["mensaje_id"], "reabierto": r["nueva"]}
+
+
+@app.get("/lp/archivo")
+async def lp_archivo(ruta: str, authorization: str | None = Header(None)):
+    """URL firmada (15 min) de un archivo de un tema del grupo. Se pide con el token en la cabecera (no en la
+    URL, que queda en los registros) y la PWA usa la URL firmada que recibe."""
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    if not await asyncio.to_thread(lp_grupos.archivo_permitido, contacto, ruta):
+        raise HTTPException(status_code=404, detail="Archivo no disponible.")
+    return {"url": await asyncio.to_thread(_generar_url_firmada, ruta, 15)}
+
+
+@app.post("/lp/push/suscribir")
+async def lp_push_suscribir(datos: LpPush, request: Request, authorization: str | None = Header(None)):
+    contacto = await asyncio.to_thread(_lp_contacto, authorization)
+    disp = _validar_disp(datos.dispositivo_id)
+    sesion = await asyncio.to_thread(lp_grupos.sesion_push_de, contacto["id"])
+    try:
+        await asyncio.to_thread(push.guardar_suscripcion, disp, sesion, datos.suscripcion or {}, "app",
+                                request.headers.get("user-agent", ""), f"{_URL_PUBLICA}/preferente")
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    return {"ok": True}
+
+
+@app.post("/lp/push/cancelar")
+async def lp_push_cancelar(datos: LpPush, authorization: str | None = Header(None)):
+    await asyncio.to_thread(_lp_contacto, authorization)
+    await asyncio.to_thread(push.cancelar_suscripcion, _validar_disp(datos.dispositivo_id))
+    return {"ok": True}
+
+
+# ---- Sofi Desk: grupos (supervisores con la campaña linea_preferente, o el máximo) ----
+class LpGrupoEditar(BaseModel):
+    nombre: str | None = None
+    activo: bool | None = None
+
+
+@app.get("/supervisor/linea-preferente/grupos")
+def lp_sup_grupos(authorization: str | None = Header(None)):
+    _verificar_admin_preferente(authorization)
+    try:
+        return {"grupos": lp_grupos.listar_grupos_admin(), "contactos": linea_preferente.listar(),
+                "tipos": linea_preferente.TIPOS}
+    except Exception:  # noqa: BLE001
+        logger.exception("Línea Preferente: no se pudo listar los grupos")
+        raise HTTPException(status_code=503, detail="Falta ejecutar migracion_lp_grupos.sql en la base de datos.")
+
+
+@app.post("/supervisor/linea-preferente/grupos")
+def lp_sup_grupo_crear(datos: LpGrupoNuevo, authorization: str | None = Header(None)):
+    supervisor_id = _verificar_admin_preferente(authorization)
+    r = lp_grupos.crear_grupo(datos.nombre, datos.descripcion or "", supervisor_id, None)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    return r
+
+
+@app.post("/supervisor/linea-preferente/grupos/{grupo_id}")
+async def lp_sup_grupo_editar(grupo_id: int, datos: LpGrupoEditar, authorization: str | None = Header(None)):
+    await asyncio.to_thread(_verificar_admin_preferente, authorization)
+    r = await asyncio.to_thread(lp_grupos.editar_grupo, grupo_id, datos.nombre, datos.activo)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    for cid in await asyncio.to_thread(lp_grupos.miembros_de, grupo_id):
+        await lp_grupos.HUB.a_contacto(cid, {"type": "lp_grupos", "payload": {}})
+    bus.publicar("lpg", grupo_id, {"type": "lp_grupos", "payload": {}})
+    return r
+
+
+@app.post("/supervisor/linea-preferente/grupos/{grupo_id}/miembros")
+async def lp_sup_miembro_agregar(grupo_id: int, datos: LpMiembro, authorization: str | None = Header(None)):
+    supervisor_id = await asyncio.to_thread(_verificar_admin_preferente, authorization)
+    d = datos.model_dump() if hasattr(datos, "model_dump") else datos.dict()
+    r = await asyncio.to_thread(lp_grupos.agregar_miembro, grupo_id, d, supervisor_id, None)
+    if not r.get("ok"):
+        raise HTTPException(status_code=400, detail=r.get("motivo"))
+    if r["nuevo_en_grupo"] and datos.enviar_sms:
+        r["sms"] = await asyncio.to_thread(_lp_sms_invitacion, r["celular"], r["grupo"], None, supervisor_id)
+    await _lp_difundir(grupo_id, {"type": "lp_grupo", "payload": {"grupo_id": grupo_id}})
+    await lp_grupos.HUB.a_contacto(r["contacto_id"], {"type": "lp_grupos", "payload": {}})
+    return r
+
+
+@app.delete("/supervisor/linea-preferente/grupos/{grupo_id}/miembros/{contacto_id}")
+async def lp_sup_miembro_quitar(grupo_id: int, contacto_id: int, authorization: str | None = Header(None)):
+    await asyncio.to_thread(_verificar_admin_preferente, authorization)
+    if not await asyncio.to_thread(lp_grupos.quitar_miembro, grupo_id, contacto_id):
+        raise HTTPException(status_code=404, detail="Esa persona ya no estaba en el grupo.")
+    await _lp_difundir(grupo_id, {"type": "lp_grupo", "payload": {"grupo_id": grupo_id}})
+    await lp_grupos.HUB.a_contacto(contacto_id, {"type": "lp_grupos", "payload": {}})
+    return {"ok": True}
+
+
 class NodoUpdate(BaseModel):
     texto: str | None = None
     opciones: list | None = None
@@ -10282,6 +10646,42 @@ async def _rechazar_ws(websocket: WebSocket, codigo: int):
     with contextlib.suppress(Exception):
         await websocket.accept()
         await websocket.close(code=codigo)
+
+
+@app.websocket("/ws/lp")
+async def ws_linea_preferente(websocket: WebSocket, token: str | None = None):
+    """Tiempo real de la PWA de la Línea Preferente: el servidor avisa qué grupo/tema cambió y la PWA pide lo
+    nuevo por REST. Del lado del miembro solo llegan "ping" y "escribiendo"."""
+    contacto = await asyncio.to_thread(lp_grupos.leer_token, token)
+    await websocket.accept()
+    if not contacto:
+        await websocket.send_json({"type": "lp_sesion_vencida", "payload": {}})
+        await websocket.close(code=4001)
+        return
+    lp_grupos.HUB.registrar(contacto["id"], websocket)
+    try:
+        await websocket.send_json({"type": "lp_conectado", "payload": {"contacto_id": contacto["id"]}})
+        while True:
+            data = await websocket.receive_json()
+            tipo = (data or {}).get("type")
+            payload = (data or {}).get("payload") or {}
+            if tipo == "ping":
+                await websocket.send_json({"type": "pong", "payload": {}})
+            elif tipo == "escribiendo":
+                try:
+                    grupo_id, tema_id = int(payload.get("grupo_id")), int(payload.get("tema_id"))
+                except (TypeError, ValueError):
+                    continue
+                if contacto["id"] in await asyncio.to_thread(lp_grupos.miembros_de, grupo_id):
+                    await _lp_difundir(grupo_id, {"type": "lp_escribiendo", "payload": {
+                        "grupo_id": grupo_id, "tema_id": tema_id, "contacto_id": contacto["id"],
+                        "nombre": contacto["nombre"]}}, excluir=contacto["id"])
+    except WebSocketDisconnect:
+        pass
+    except Exception:  # noqa: BLE001
+        logger.warning("Línea Preferente: WebSocket de la PWA cerrado con error", exc_info=True)
+    finally:
+        lp_grupos.HUB.quitar(contacto["id"], websocket)
 
 
 @app.websocket("/ws/supervisor")

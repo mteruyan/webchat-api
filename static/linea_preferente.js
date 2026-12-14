@@ -148,15 +148,29 @@
     fondo.innerHTML = `
       <div role="dialog" aria-modal="true" aria-labelledby="lpTitulo" style="background:#fff;border-radius:14px;max-width:980px;width:100%;padding:20px 22px;box-shadow:0 20px 60px rgba(0,0,0,.25);font-size:13.5px;">
         <div style="display:flex;align-items:center;gap:10px;margin-bottom:6px">
-          <h3 id="lpTitulo" style="margin:0;font-size:18px">⭐ Línea Preferente · contactos aprobados</h3>
+          <h3 id="lpTitulo" style="margin:0;font-size:18px">⭐ Línea Preferente</h3>
           <button type="button" id="lpCerrar" aria-label="Cerrar" style="margin-left:auto;border:0;background:none;font-size:22px;cursor:pointer;color:#4A5B70">×</button>
         </div>
-        <p style="margin:0 0 12px;color:#4A5B70">Solo estos celulares pueden entrar a la Línea Preferente (validan su número con código SMS). Las conversaciones llegan a la campaña <b>⭐ Línea Preferente</b>.</p>
+        <p style="margin:0 0 12px;color:#4A5B70">Grupos por broker: sus contactos y Postventa abren <b>temas</b> en la app y cada tema llega a la campaña <b>⭐ Línea Preferente</b>. Solo los contactos activos pueden ingresar (validan su celular con código SMS).</p>
         <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#F3F7FB;border:1px solid #E1E8F0;border-radius:10px;padding:10px 12px;margin-bottom:14px">
           <span>📲 Enlace del app:</span><code id="lpUrl" style="background:#fff;border:1px solid #E1E8F0;border-radius:6px;padding:3px 8px"></code>
           <button type="button" id="lpCopiar" class="gris chico">Copiar</button>
           <button type="button" id="lpNotif" class="gris chico" style="margin-left:auto">🔔 Activar alertas del navegador</button>
         </div>
+        <div role="tablist" style="display:flex;gap:6px;margin-bottom:12px;border-bottom:1px solid #E1E8F0">
+          <button type="button" role="tab" class="lp-tab" data-tab="grupos" style="border:0;background:none;padding:8px 12px;font:inherit;font-weight:700;cursor:pointer;border-bottom:3px solid #0A4C8C">👥 Grupos</button>
+          <button type="button" role="tab" class="lp-tab" data-tab="contactos" style="border:0;background:none;padding:8px 12px;font:inherit;font-weight:600;cursor:pointer;border-bottom:3px solid transparent;color:#4A5B70">📇 Contactos</button>
+        </div>
+        <div id="lpTabGrupos">
+          <form id="lpGForm" autocomplete="off" style="display:flex;gap:8px;flex-wrap:wrap;align-items:end;border:1px solid #E1E8F0;border-radius:10px;padding:12px;margin-bottom:12px">
+            <label style="flex:1;min-width:220px">Nuevo grupo (un grupo por broker)<input id="lpGNombre" maxlength="120" placeholder="Ej.: Corredora Pacífico Brokers" style="width:100%;box-sizing:border-box"></label>
+            <button type="submit">➕ Crear grupo</button>
+            <div id="lpGMsg" style="flex-basis:100%;font-size:12.5px;min-height:16px"></div>
+          </form>
+          <input id="lpGBuscar" type="search" placeholder="Buscar grupo o miembro" style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:8px 10px;border:1px solid #E1E8F0;border-radius:7px;font:inherit">
+          <div id="lpGLista" style="max-height:56vh;overflow:auto"></div>
+        </div>
+        <div id="lpTabContactos" style="display:none">
         <form id="lpForm" autocomplete="off" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(170px,1fr));gap:8px;align-items:end;border:1px solid #E1E8F0;border-radius:10px;padding:12px;margin-bottom:14px">
           <input type="hidden" id="lpId">
           <label>Celular *<input id="lpCelular" inputmode="numeric" maxlength="15" placeholder="987654321" style="width:100%;box-sizing:border-box"></label>
@@ -174,6 +188,7 @@
         </form>
         <input id="lpBuscar" type="search" placeholder="Buscar por nombre, celular o empresa" style="width:100%;box-sizing:border-box;margin-bottom:8px;padding:8px 10px;border:1px solid #E1E8F0;border-radius:7px;font:inherit">
         <div id="lpLista" style="max-height:52vh;overflow:auto"></div>
+        </div>
       </div>`;
     document.body.appendChild(fondo);
     const $ = (id) => document.getElementById(id);
@@ -192,6 +207,17 @@
       if (p === "granted") sonar();
     };
     $("lpBuscar").oninput = pintarLista;
+    fondo.querySelectorAll(".lp-tab").forEach((b) => { b.onclick = () => cambiarTab(b.dataset.tab); });
+    $("lpGBuscar").oninput = pintarGrupos;
+    $("lpGForm").onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api(API + "/grupos", { method: "POST", body: JSON.stringify({ nombre: $("lpGNombre").value }) });
+        $("lpGNombre").value = "";
+        mensajeG("✅ Grupo creado. Agrégale miembros abajo.", false);
+        await cargarGrupos();
+      } catch (err) { mensajeG(err.message, true); }
+    };
     $("lpCancelar").onclick = limpiarForm;
     $("lpForm").onsubmit = async (e) => {
       e.preventDefault();
@@ -305,6 +331,97 @@
     });
   }
 
+  // ---------------------------------------------------------------------------------------------------------
+  // Grupos
+  // ---------------------------------------------------------------------------------------------------------
+  let datosG = { grupos: [], contactos: [] };
+  function cambiarTab(tab) {
+    document.querySelectorAll("#lpModal .lp-tab").forEach((b) => {
+      const sel = b.dataset.tab === tab;
+      b.style.borderBottomColor = sel ? "#0A4C8C" : "transparent"; b.style.fontWeight = sel ? "700" : "600"; b.style.color = sel ? "" : "#4A5B70";
+    });
+    document.getElementById("lpTabGrupos").style.display = tab === "grupos" ? "" : "none";
+    document.getElementById("lpTabContactos").style.display = tab === "contactos" ? "" : "none";
+    if (tab === "grupos") cargarGrupos().catch((err) => mensajeG(err.message, true));
+  }
+  function mensajeG(texto, error) {
+    const m = document.getElementById("lpGMsg");
+    if (!m) return;
+    m.textContent = texto || ""; m.style.color = error ? "#B3261E" : "#1E7B4F";
+  }
+  async function cargarGrupos() {
+    datosG = await api(API + "/grupos");
+    pintarGrupos();
+  }
+  function pintarGrupos() {
+    const lista = document.getElementById("lpGLista");
+    if (!lista) return;
+    const q = (document.getElementById("lpGBuscar").value || "").trim().toLowerCase();
+    const grupos = datosG.grupos.filter((g) => !q || (g.nombre + " " + g.miembros.map((m) => m.nombre + " " + m.celular).join(" ")).toLowerCase().includes(q));
+    if (!grupos.length) {
+      lista.innerHTML = `<div style="padding:16px;color:#4A5B70;text-align:center">${datosG.grupos.length ? "Sin resultados." : "Todavía no hay grupos. Crea el primero arriba."}</div>`;
+      return;
+    }
+    const activos = datosG.contactos.filter((c) => c.activo);
+    lista.innerHTML = grupos.map((g) => {
+      const ids = new Set(g.miembros.map((m) => m.id));
+      const opciones = activos.filter((c) => !ids.has(c.id))
+        .map((c) => `<option value="${Number(c.id)}">${esc(c.nombre)} · ${esc(c.tipo_nombre)} · ${esc(c.celular)}</option>`).join("");
+      return `<div data-g="${Number(g.id)}" style="border:1px solid #E1E8F0;border-radius:10px;padding:12px;margin-bottom:10px;${g.activo ? "" : "opacity:.6"}">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <b style="font-size:15px">${esc(g.nombre)}</b>
+          <span style="font-size:12px;color:#4A5B70">${g.miembros.length} miembros · ${g.temas} temas · ${g.abiertos} abiertos</span>
+          <span style="margin-left:auto;display:flex;gap:6px">
+            <button type="button" class="gris chico" data-acc="renombrar">✏️ Renombrar</button>
+            <button type="button" class="gris chico" data-acc="activo">${g.activo ? "⏸️ Desactivar" : "▶️ Activar"}</button>
+          </span>
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;margin:10px 0">
+          ${g.miembros.map((m) => `<span style="display:inline-flex;align-items:center;gap:6px;background:${m.tipo === "postventa" ? "#FBF3DF" : "#F3F7FB"};border:1px solid #E1E8F0;border-radius:999px;padding:4px 6px 4px 10px;font-size:12.5px">
+            ${esc(m.nombre)} <small style="color:#4A5B70">${esc(m.rol)}</small>
+            <button type="button" data-quitar="${Number(m.id)}" title="Quitar del grupo" aria-label="Quitar a ${esc(m.nombre)}" style="border:0;background:none;cursor:pointer;color:#B3261E;font-size:15px;line-height:1">×</button></span>`).join("")
+            || '<span style="color:#4A5B70;font-size:12.5px">Sin miembros todavía.</span>'}
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+          <select data-sel style="flex:1;min-width:240px"><option value="">Agregar contacto existente…</option>${opciones}</select>
+          <label style="display:flex;gap:4px;align-items:center;font-size:12.5px"><input type="checkbox" data-sms checked> Enviar SMS de invitación</label>
+          <button type="button" data-acc="agregar">➕ Agregar</button>
+        </div>
+        <div style="font-size:11.5px;color:#4A5B70;margin-top:6px">¿No está en la lista? Créalo primero en la pestaña 📇 Contactos.</div>
+      </div>`;
+    }).join("");
+    lista.querySelectorAll("[data-g]").forEach((caja) => {
+      const g = datosG.grupos.find((x) => String(x.id) === caja.dataset.g);
+      caja.querySelectorAll("[data-quitar]").forEach((b) => { b.onclick = async () => {
+        const m = g.miembros.find((x) => String(x.id) === b.dataset.quitar);
+        if (!confirm(`¿Quitar a ${m ? m.nombre : "esta persona"} del grupo ${g.nombre}?`)) return;
+        try { await api(`${API}/grupos/${g.id}/miembros/${b.dataset.quitar}`, { method: "DELETE" }); await cargarGrupos(); }
+        catch (err) { mensajeG(err.message, true); }
+      }; });
+      caja.querySelector('[data-acc="agregar"]').onclick = async () => {
+        const id = caja.querySelector("[data-sel]").value;
+        if (!id) { mensajeG("Elige un contacto para agregar.", true); return; }
+        try {
+          const r = await api(`${API}/grupos/${g.id}/miembros`, { method: "POST",
+            body: JSON.stringify({ contacto_existente_id: Number(id), enviar_sms: caja.querySelector("[data-sms]").checked }) });
+          mensajeG(`✅ ${r.nombre} agregado a ${g.nombre}${r.sms ? " (SMS enviado)" : ""}.`, false);
+          await cargarGrupos();
+        } catch (err) { mensajeG(err.message, true); }
+      };
+      caja.querySelector('[data-acc="activo"]').onclick = async () => {
+        if (g.activo && !confirm(`¿Desactivar el grupo ${g.nombre}? Sus miembros dejarán de verlo.`)) return;
+        try { await api(`${API}/grupos/${g.id}`, { method: "POST", body: JSON.stringify({ activo: !g.activo }) }); await cargarGrupos(); }
+        catch (err) { mensajeG(err.message, true); }
+      };
+      caja.querySelector('[data-acc="renombrar"]').onclick = async () => {
+        const nombre = prompt("Nuevo nombre del grupo:", g.nombre);
+        if (!nombre || nombre === g.nombre) return;
+        try { await api(`${API}/grupos/${g.id}`, { method: "POST", body: JSON.stringify({ nombre }) }); await cargarGrupos(); }
+        catch (err) { mensajeG(err.message, true); }
+      };
+    });
+  }
+
   async function cargar() {
     datos = await api(API);
     const sel = document.getElementById("lpTipo");
@@ -323,6 +440,7 @@
     m.style.display = "flex";
     pintarBotonNotif();
     try { await cargar(); } catch (err) { mensaje(err.message, true); }
+    cambiarTab("grupos");
   }
   function cerrar() {
     const m = document.getElementById("lpModal");

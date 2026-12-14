@@ -2,10 +2,10 @@
 <html lang="es">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
 <title>Línea Preferente — Sanitas Perú</title>
 <meta name="theme-color" content="#06162C">
-<meta name="description" content="Línea Preferente de Sanitas Perú: atención exclusiva las 24 horas para brokers, empresas clientes y Postventa.">
+<meta name="description" content="Línea Preferente de Sanitas Perú: grupos con el equipo de turno y Postventa, las 24 horas.">
 <meta name="robots" content="noindex">
 <link rel="manifest" href="/preferente/manifest.webmanifest">
 <link rel="icon" href="/preferente/favicon-64.png">
@@ -17,314 +17,765 @@
 <style>
   @font-face { font-family:"Plus Jakarta Sans"; src:url(/static/imagenes/plus-jakarta-sans.woff2) format("woff2"); font-display:swap; }
   :root {
-    --noche:#06162C; --noche2:#0B2A4F; --oro:#D4AF5A; --oro-claro:#F1DB9A; --oro-osc:#A9832F;
-    --texto:#F4F1EA; --suave:rgba(244,241,234,.66); --tenue:rgba(244,241,234,.42);
-    --linea:rgba(212,175,90,.22); --tarjeta:rgba(255,255,255,.035);
+    --noche:#06162C; --noche2:#0B2A4F; --noche3:#10335E; --oro:#D4AF5A; --oro-claro:#F1DB9A; --oro-osc:#A9832F;
+    --marfil:#F6F4EF; --marfil2:#EFEBE2; --tinta:#14223A; --suave:#5E6878; --tenue:#8A93A1; --borde:#E4DFD3;
+    --champagne:#EFE6D1; --verde:#2E9D6B; --azul-estado:#2F6FB5; --rojo:#C0392B;
     --serif:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,"Noto Serif",serif;
+    --sans:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
   }
   * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
-  html, body { margin:0; min-height:100%; }
-  body {
-    font-family:"Plus Jakarta Sans",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif; color:var(--texto);
-    background:
-      radial-gradient(120% 70% at 15% -10%, rgba(40,92,160,.55) 0%, rgba(6,22,44,0) 60%),
-      radial-gradient(90% 50% at 110% 110%, rgba(212,175,90,.10) 0%, rgba(6,22,44,0) 60%),
-      var(--noche);
-    min-height:100dvh; display:flex; flex-direction:column;
-  }
-  .contenedor { width:100%; max-width:520px; margin:0 auto; padding: max(28px, env(safe-area-inset-top)) 22px max(24px, env(safe-area-inset-bottom)); flex:1; display:flex; flex-direction:column; }
-  .marca { display:flex; align-items:center; gap:12px; }
-  .marca img { width:46px; height:46px; border-radius:13px; box-shadow:0 0 0 1px var(--linea), 0 6px 18px rgba(0,0,0,.35); }
-  .marca .txt { line-height:1.15; }
-  .marca .txt b { display:block; font-size:13px; letter-spacing:.4px; font-weight:600; }
-  .marca .txt span { font-size:10.5px; letter-spacing:2.2px; text-transform:uppercase; color:var(--oro); font-weight:600; }
-  .hero { margin:44px 0 30px; }
-  .sello { display:inline-flex; align-items:center; gap:8px; font-size:10.5px; letter-spacing:2.4px; text-transform:uppercase; color:var(--oro); font-weight:600; }
-  .sello::before { content:""; width:26px; height:1px; background:linear-gradient(90deg, transparent, var(--oro)); }
-  h1 { font-family:var(--serif); font-weight:500; font-size:34px; line-height:1.12; letter-spacing:.2px; margin:14px 0 12px; }
-  h1 em { font-style:italic; color:var(--oro-claro); }
-  .hero p { margin:0; color:var(--suave); font-size:14.5px; line-height:1.6; max-width:40ch; }
-  .cta {
-    width:100%; border:0; cursor:pointer; font:inherit; font-weight:700; font-size:15.5px; letter-spacing:.3px; color:#1B1405;
-    background:linear-gradient(135deg, var(--oro-claro) 0%, var(--oro) 48%, var(--oro-osc) 100%);
-    border-radius:14px; padding:17px 20px; display:flex; align-items:center; justify-content:space-between;
-    box-shadow:0 10px 28px rgba(212,175,90,.22), inset 0 1px 0 rgba(255,255,255,.45);
-    transition:transform .15s ease, box-shadow .15s ease;
-  }
-  .cta:active { transform:translateY(1px); box-shadow:0 6px 16px rgba(212,175,90,.2), inset 0 1px 0 rgba(255,255,255,.45); }
-  .cta:focus-visible { outline:2px solid var(--oro-claro); outline-offset:3px; }
-  .cta svg { width:22px; height:22px; }
-  .turno { display:flex; align-items:center; gap:8px; justify-content:center; margin-top:12px; font-size:12px; color:var(--tenue); }
-  .turno i { width:7px; height:7px; border-radius:50%; background:#4CC38A; box-shadow:0 0 0 4px rgba(76,195,138,.15); }
-  h2 { font-size:10.5px; letter-spacing:2.4px; text-transform:uppercase; color:var(--tenue); font-weight:600; margin:38px 0 14px; display:flex; align-items:center; gap:12px; }
-  h2::after { content:""; flex:1; height:1px; background:var(--linea); }
-  .servicios { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
-  .servicio { background:var(--tarjeta); border:1px solid var(--linea); border-radius:16px; padding:16px 14px; min-height:112px; display:flex; flex-direction:column; gap:10px; }
-  .servicio svg { width:24px; height:24px; color:var(--oro); }
-  .servicio b { font-size:13.5px; font-weight:600; line-height:1.3; }
-  .servicio small { display:block; font-size:11.5px; color:var(--tenue); font-weight:400; margin-top:3px; line-height:1.35; }
-  .exclusivo { margin-top:22px; display:flex; gap:12px; align-items:flex-start; padding:14px 16px; border-radius:14px; border:1px solid var(--linea); background:linear-gradient(135deg, rgba(212,175,90,.07), rgba(212,175,90,0)); font-size:12.5px; color:var(--suave); line-height:1.55; }
-  .exclusivo svg { width:20px; height:20px; color:var(--oro); flex-shrink:0; margin-top:1px; }
-  .panel-dark { background:var(--tarjeta); border:1px solid var(--linea); border-radius:16px; padding:16px; margin-top:14px; }
-  .caja-instalar { display:none; margin:22px 0 0; border-color:rgba(212,175,90,.45); background:linear-gradient(135deg, rgba(212,175,90,.10), rgba(255,255,255,.02)); }
-  .caja-instalar b.tit { display:flex; align-items:center; gap:10px; font-size:14.5px; font-weight:600; }
-  .caja-instalar b.tit svg { width:20px; height:20px; color:var(--oro); }
-  .caja-instalar p, .caja-instalar ol { margin:8px 0 0; font-size:13px; line-height:1.55; color:var(--suave); }
-  .caja-instalar ol { padding-left:20px; }
-  .caja-instalar b { color:var(--texto); }
-  .caja-instalar .nota { font-size:12px; color:var(--tenue); }
-  .instalar { margin-top:12px; width:100%; border:1px solid var(--oro); background:transparent; color:var(--oro-claro); font:inherit; font-weight:600; font-size:14px; border-radius:12px; padding:12px; display:none; cursor:pointer; }
-  .sin-red { display:none; background:rgba(232,115,12,.14); border:1px solid rgba(232,115,12,.4); color:#FFD2A8; border-radius:12px; padding:10px 12px; font-size:13px; margin-bottom:14px; }
-  .avisos { display:none; }
-  .avisos .fila { display:flex; align-items:center; gap:12px; }
-  .avisos .fila svg { width:22px; height:22px; color:var(--oro); flex-shrink:0; }
-  .avisos b { display:block; font-size:14px; font-weight:600; }
-  .avisos small { color:var(--tenue); font-size:12px; display:block; margin-top:3px; line-height:1.4; }
-  .avisos .acciones { display:flex; gap:8px; margin-top:12px; flex-wrap:wrap; }
-  .avisos button { border:1px solid var(--linea); background:transparent; color:var(--texto); font:inherit; font-weight:600; font-size:13px; border-radius:10px; padding:9px 14px; cursor:pointer; }
-  .avisos button.principal { border-color:var(--oro); color:var(--oro-claro); }
-  .avisos button:disabled { opacity:.55; cursor:default; }
-  .avisos .msg { font-size:12.5px; margin-top:8px; color:var(--suave); }
-  .pie { margin-top:auto; padding-top:34px; text-align:center; color:var(--tenue); font-size:11px; letter-spacing:.3px; }
-  .pie span { color:var(--oro); }
-  @media (min-width:700px) { h1 { font-size:40px; } .hero { margin-top:60px; } }
-  @media (prefers-reduced-motion:reduce) { .cta { transition:none; } }
+  html, body { margin:0; height:100%; }
+  body { font-family:var(--sans); color:var(--tinta); background:var(--marfil); overscroll-behavior:none; }
+  button, input, select, textarea { font:inherit; color:inherit; }
+  button { cursor:pointer; }
+  .oculto { display:none !important; }
+  .app { height:100dvh; display:flex; flex-direction:column; max-width:640px; margin:0 auto; background:var(--marfil); position:relative; overflow:hidden; }
+  @media (min-width:700px) { body { background:#E9E5DC; } .app { box-shadow:0 0 0 1px var(--borde), 0 20px 60px rgba(6,22,44,.15); } }
+
+  /* ---------- Barra superior ---------- */
+  .barra { background:linear-gradient(150deg, var(--noche3) 0%, var(--noche2) 45%, var(--noche) 100%); color:#F4F1EA;
+    padding: max(12px, env(safe-area-inset-top)) 12px 12px; display:flex; align-items:center; gap:10px;
+    border-bottom:1px solid rgba(212,175,90,.5); flex-shrink:0; min-height:60px; }
+  .barra .marca { width:38px; height:38px; border-radius:11px; box-shadow:0 0 0 1px rgba(212,175,90,.55); flex-shrink:0; }
+  .barra .tit { flex:1; min-width:0; }
+  .barra .tit b { display:block; font-family:var(--serif); font-weight:600; font-size:18px; letter-spacing:.2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .barra .tit small { display:block; font-size:11.5px; color:rgba(244,241,234,.7); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; margin-top:1px; }
+  .barra .tit small.oro { color:var(--oro); letter-spacing:1.6px; text-transform:uppercase; font-size:10px; font-weight:600; }
+  .icono-btn { width:40px; height:40px; border-radius:50%; border:0; background:transparent; color:inherit; display:grid; place-items:center; flex-shrink:0; }
+  .icono-btn:active { background:rgba(255,255,255,.1); }
+  .icono-btn svg { width:22px; height:22px; }
+
+  /* ---------- Contenido desplazable ---------- */
+  .vista { flex:1; display:flex; flex-direction:column; min-height:0; }
+  .scroll { flex:1; overflow-y:auto; -webkit-overflow-scrolling:touch; }
+  .buscador { padding:10px 12px 6px; background:var(--marfil); }
+  .buscador input { width:100%; border:1px solid var(--borde); background:#fff; border-radius:12px; padding:10px 12px 10px 36px; font-size:14px; outline:none;
+    background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='18' height='18' fill='none' stroke='%238A93A1' stroke-width='2' stroke-linecap='round' viewBox='0 0 24 24'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E");
+    background-repeat:no-repeat; background-position:11px center; }
+  .buscador input:focus { border-color:var(--oro); box-shadow:0 0 0 3px rgba(212,175,90,.18); }
+  .seccion { font-size:10.5px; letter-spacing:2px; text-transform:uppercase; color:var(--tenue); font-weight:600; padding:14px 16px 6px; }
+  .vacio { text-align:center; color:var(--suave); padding:40px 28px; font-size:14px; line-height:1.55; }
+  .vacio b { display:block; font-family:var(--serif); font-size:19px; color:var(--tinta); font-weight:600; margin-bottom:6px; }
+
+  .fila { display:flex; gap:12px; align-items:center; padding:12px 14px; border-bottom:1px solid var(--borde); background:#fff; width:100%; border-left:0; border-right:0; border-top:0; text-align:left; }
+  .fila:active { background:#FBF8F1; }
+  .avatar { width:46px; height:46px; border-radius:14px; flex-shrink:0; display:grid; place-items:center; font-weight:700; font-size:16px; color:var(--oro-claro);
+    background:linear-gradient(150deg, var(--noche3), var(--noche)); box-shadow:inset 0 0 0 1px rgba(212,175,90,.35); }
+  .fila .cuerpo { flex:1; min-width:0; }
+  .fila .l1 { display:flex; align-items:baseline; gap:8px; }
+  .fila .l1 b { flex:1; min-width:0; font-size:15px; font-weight:600; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .fila .l1 time { font-size:11.5px; color:var(--tenue); flex-shrink:0; }
+  .fila .l1 time.nuevo { color:var(--oro-osc); font-weight:600; }
+  .fila .l2 { display:flex; align-items:center; gap:8px; margin-top:3px; }
+  .fila .l2 span.txt { flex:1; min-width:0; font-size:13px; color:var(--suave); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .contador { min-width:20px; height:20px; border-radius:10px; background:var(--oro); color:#1B1405; font-size:11.5px; font-weight:700; display:inline-grid; place-items:center; padding:0 6px; flex-shrink:0; }
+  .chip { font-size:10.5px; font-weight:700; letter-spacing:.3px; border-radius:999px; padding:2px 8px; flex-shrink:0; white-space:nowrap; }
+  .chip.abierto { background:#FFF3D6; color:#8A6410; }
+  .chip.en_atencion { background:#E3EEFA; color:#1F5A99; }
+  .chip.resuelto { background:#E2F3EA; color:#1E7B4F; }
+  .tipo-ico { width:46px; height:46px; border-radius:14px; flex-shrink:0; display:grid; place-items:center; font-size:22px; background:var(--marfil2); box-shadow:inset 0 0 0 1px var(--borde); }
+
+  .fab { position:absolute; right:18px; bottom:calc(18px + env(safe-area-inset-bottom)); border:0; border-radius:16px; padding:14px 18px; display:flex; align-items:center; gap:8px;
+    font-weight:700; font-size:14.5px; color:#1B1405; background:linear-gradient(135deg, var(--oro-claro), var(--oro) 50%, var(--oro-osc));
+    box-shadow:0 10px 24px rgba(169,131,47,.35), inset 0 1px 0 rgba(255,255,255,.45); z-index:5; }
+  .fab svg { width:20px; height:20px; }
+
+  /* ---------- Chat del tema ---------- */
+  .chat { flex:1; overflow-y:auto; padding:12px 10px 8px; background:linear-gradient(180deg, var(--marfil), #F2EFE8); }
+  .burbuja { max-width:84%; margin:4px 0; padding:8px 11px 6px; border-radius:16px; font-size:14.5px; line-height:1.45; white-space:pre-wrap; word-wrap:break-word; position:relative; box-shadow:0 1px 1.5px rgba(20,34,58,.08); }
+  .burbuja .autor { display:block; font-size:12px; font-weight:700; margin-bottom:2px; }
+  .burbuja .autor small { font-weight:500; opacity:.75; margin-left:4px; }
+  .burbuja .hora { display:block; text-align:right; font-size:10.5px; color:var(--tenue); margin-top:3px; }
+  .burbuja.otro { background:#fff; border:1px solid #ECE7DB; margin-right:auto; border-bottom-left-radius:5px; }
+  .burbuja.propio { background:var(--champagne); margin-left:auto; border-bottom-right-radius:5px; }
+  .burbuja.sanitas { background:#fff; margin-right:auto; border-bottom-left-radius:5px; border:1px solid rgba(212,175,90,.45); box-shadow:0 1px 3px rgba(169,131,47,.15); }
+  .burbuja.sanitas .autor { color:var(--oro-osc); }
+  .burbuja.sanitas .autor::before { content:"★ "; }
+  .sistema { text-align:center; margin:10px auto; max-width:90%; }
+  .sistema span { display:inline-block; background:#fff; border:1px solid var(--borde); color:var(--suave); font-size:12px; padding:5px 11px; border-radius:10px; line-height:1.4; white-space:pre-wrap; }
+  .dia { text-align:center; margin:12px 0 6px; }
+  .dia span { background:rgba(255,255,255,.9); border:1px solid var(--borde); color:var(--suave); font-size:11.5px; padding:3px 10px; border-radius:8px; }
+  .adjunto { display:flex; align-items:center; gap:8px; color:var(--noche2); text-decoration:none; font-weight:600; font-size:13.5px; background:rgba(11,42,79,.05); border-radius:10px; padding:8px 10px; border:0; width:100%; text-align:left; }
+  .adjunto img { max-width:220px; max-height:220px; border-radius:10px; display:block; }
+  .visto { text-align:right; font-size:11px; color:var(--tenue); margin:2px 4px 6px; }
+  .escribiendo { font-size:12px; color:var(--oro-osc); padding:2px 14px 4px; min-height:18px; font-style:italic; }
+  .aviso-resuelto { background:#E2F3EA; color:#1E7B4F; font-size:12.5px; text-align:center; padding:8px 12px; border-top:1px solid #CBE7D7; }
+  .pie { display:flex; align-items:flex-end; gap:8px; padding:8px 10px calc(8px + env(safe-area-inset-bottom)); background:#fff; border-top:1px solid var(--borde); flex-shrink:0; }
+  .pie textarea { flex:1; resize:none; border:1px solid var(--borde); border-radius:20px; padding:10px 14px; font-size:15px; line-height:1.35; max-height:120px; min-height:42px; outline:none; background:var(--marfil); }
+  .pie textarea:focus { border-color:var(--oro); background:#fff; }
+  .pie .icono-btn { color:var(--noche2); background:var(--marfil2); width:42px; height:42px; }
+  .pie .enviar { background:linear-gradient(150deg, var(--noche3), var(--noche)); color:var(--oro-claro); }
+  .pie .enviar:disabled { opacity:.45; }
+
+  /* ---------- Hojas (paneles desde abajo) ---------- */
+  .fondo-hoja { position:fixed; inset:0; background:rgba(6,22,44,.5); z-index:50; display:flex; align-items:flex-end; justify-content:center; }
+  .hoja { background:var(--marfil); width:100%; max-width:640px; max-height:92dvh; overflow-y:auto; border-radius:20px 20px 0 0; padding:8px 18px calc(18px + env(safe-area-inset-bottom));
+    box-shadow:0 -10px 40px rgba(0,0,0,.25); animation:sube .2s ease-out; }
+  @keyframes sube { from { transform:translateY(30px); opacity:.6; } to { transform:none; opacity:1; } }
+  @media (prefers-reduced-motion:reduce) { .hoja { animation:none; } }
+  .hoja .asa { width:42px; height:5px; border-radius:3px; background:#D6D0C2; margin:4px auto 12px; }
+  .hoja h3 { font-family:var(--serif); font-weight:600; font-size:21px; margin:0 0 4px; }
+  .hoja p.sub { margin:0 0 14px; color:var(--suave); font-size:13.5px; line-height:1.5; }
+  label.campo { display:block; font-size:12.5px; font-weight:600; color:var(--suave); margin:12px 0 5px; }
+  .entrada { width:100%; border:1px solid var(--borde); background:#fff; border-radius:12px; padding:12px; font-size:15px; outline:none; }
+  .entrada:focus { border-color:var(--oro); box-shadow:0 0 0 3px rgba(212,175,90,.18); }
+  textarea.entrada { resize:vertical; min-height:90px; }
+  .tipos { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+  .tipo-op { border:1px solid var(--borde); background:#fff; border-radius:14px; padding:12px; text-align:left; font-size:13.5px; font-weight:600; display:flex; gap:8px; align-items:center; }
+  .tipo-op span { font-size:20px; }
+  .tipo-op.sel { border-color:var(--oro); background:#FBF6EA; box-shadow:0 0 0 2px rgba(212,175,90,.35); }
+  .boton { width:100%; border:0; border-radius:14px; padding:15px; font-weight:700; font-size:15px; margin-top:18px; color:#1B1405;
+    background:linear-gradient(135deg, var(--oro-claro), var(--oro) 50%, var(--oro-osc)); box-shadow:0 8px 20px rgba(169,131,47,.25), inset 0 1px 0 rgba(255,255,255,.45); }
+  .boton:disabled { opacity:.55; }
+  .boton.sec { background:#fff; color:var(--noche2); border:1px solid var(--borde); box-shadow:none; margin-top:10px; }
+  .error { color:var(--rojo); font-size:13px; margin-top:10px; min-height:18px; }
+  .miembro { display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid var(--borde); }
+  .miembro .avatar { width:38px; height:38px; border-radius:12px; font-size:13px; }
+  .miembro .cuerpo { flex:1; min-width:0; }
+  .miembro b { display:block; font-size:14px; font-weight:600; }
+  .miembro small { color:var(--suave); font-size:12px; }
+  .miembro button { border:1px solid var(--borde); background:#fff; border-radius:10px; padding:6px 10px; font-size:12.5px; color:var(--rojo); }
+  .menu-op { width:100%; display:flex; align-items:center; gap:12px; border:0; background:#fff; border-radius:12px; padding:14px; margin-bottom:8px; font-size:14.5px; font-weight:600; text-align:left; box-shadow:inset 0 0 0 1px var(--borde); }
+  .menu-op span { font-size:19px; width:24px; text-align:center; }
+
+  /* ---------- Ingreso ---------- */
+  .ingreso { flex:1; overflow-y:auto; color:#F4F1EA; padding: max(34px, env(safe-area-inset-top)) 24px max(24px, env(safe-area-inset-bottom));
+    background: radial-gradient(120% 70% at 15% -10%, rgba(40,92,160,.55) 0%, rgba(6,22,44,0) 60%), radial-gradient(90% 50% at 110% 110%, rgba(212,175,90,.10) 0%, rgba(6,22,44,0) 60%), var(--noche); }
+  .ingreso img.logo { width:64px; height:64px; border-radius:18px; box-shadow:0 0 0 1px rgba(212,175,90,.3), 0 8px 22px rgba(0,0,0,.35); }
+  .ingreso .sello { display:flex; align-items:center; gap:8px; font-size:10.5px; letter-spacing:2.4px; text-transform:uppercase; color:var(--oro); font-weight:600; margin-top:34px; }
+  .ingreso .sello::before { content:""; width:26px; height:1px; background:linear-gradient(90deg, transparent, var(--oro)); }
+  .ingreso h1 { font-family:var(--serif); font-weight:500; font-size:32px; line-height:1.15; margin:12px 0 10px; }
+  .ingreso h1 em { color:var(--oro-claro); }
+  .ingreso p { color:rgba(244,241,234,.68); font-size:14.5px; line-height:1.6; margin:0 0 26px; }
+  .ingreso label.campo { color:rgba(244,241,234,.7); }
+  .ingreso .entrada { background:rgba(255,255,255,.06); border-color:rgba(212,175,90,.3); color:#fff; font-size:17px; letter-spacing:.5px; }
+  .ingreso .entrada::placeholder { color:rgba(244,241,234,.35); }
+  .ingreso .error { color:#FFB4A8; }
+  .ingreso .nota { font-size:12px; color:rgba(244,241,234,.45); margin-top:18px; line-height:1.5; }
+  .ingreso .link { background:none; border:0; color:var(--oro-claro); font-size:13.5px; padding:10px 0; text-decoration:underline; }
+
+  .banda { margin:10px 12px 0; border-radius:14px; padding:12px 14px; display:flex; gap:10px; align-items:center; font-size:13px; line-height:1.45;
+    background:linear-gradient(135deg, rgba(212,175,90,.16), rgba(212,175,90,.05)); border:1px solid rgba(212,175,90,.45); }
+  .banda b { display:block; font-size:13.5px; }
+  .banda button { margin-left:auto; flex-shrink:0; border:1px solid var(--oro-osc); background:#fff; color:var(--noche2); border-radius:10px; padding:7px 10px; font-weight:600; font-size:12.5px; }
+  .toast { position:fixed; left:50%; bottom:calc(90px + env(safe-area-inset-bottom)); transform:translateX(-50%); background:var(--noche); color:#fff; padding:10px 16px; border-radius:12px; font-size:13.5px; z-index:80; box-shadow:0 8px 24px rgba(0,0,0,.3); max-width:90vw; }
+  .estado-red { background:#FFF4E5; color:#8a5a00; font-size:12.5px; text-align:center; padding:6px; flex-shrink:0; }
 </style>
 </head>
 <body>
-<div class="contenedor">
-  <div class="marca">
-    <img src="/preferente/icon-192.png" alt="">
-    <div class="txt"><b>Sanitas Perú</b><span>Línea Preferente</span></div>
-  </div>
+<div class="app" id="app">
+  <div class="estado-red oculto" id="estadoRed">Reconectando…</div>
 
-  <section class="hero">
-    <div class="sello">Acceso exclusivo</div>
-    <h1>Atención preferente, <em>las 24 horas.</em></h1>
-    <p>Un canal directo con nuestro equipo de turno para brokers, empresas clientes y Postventa de Sanitas.</p>
+  <!-- Ingreso -->
+  <section class="ingreso oculto" id="vIngreso">
+    <img class="logo" src="/preferente/icon-192.png" alt="">
+    <div class="sello">Línea Preferente</div>
+    <h1>Bienvenido a tu <em>canal exclusivo</em> con Sanitas.</h1>
+    <p>Tus grupos con el equipo de turno y Postventa, las 24 horas.</p>
+    <form id="fCelular">
+      <label class="campo" for="inCelular">Tu celular</label>
+      <input class="entrada" id="inCelular" inputmode="numeric" autocomplete="tel-national" maxlength="12" placeholder="987 654 321">
+      <button class="boton" id="btnCodigo" type="submit">Recibir código por SMS</button>
+      <div class="error" id="errCelular"></div>
+    </form>
+    <form id="fCodigo" class="oculto">
+      <label class="campo" for="inCodigo">Código de 6 dígitos enviado al <span id="celMostrado"></span></label>
+      <input class="entrada" id="inCodigo" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="••••••">
+      <button class="boton" id="btnValidar" type="submit">Ingresar</button>
+      <div class="error" id="errCodigo"></div>
+      <button class="link" type="button" id="btnOtroNumero">Usar otro número</button>
+    </form>
+    <div class="nota">🔒 Solo para contactos habilitados por Sanitas. Si tu número no tiene acceso, pídelo a tu ejecutivo de Postventa.</div>
   </section>
 
-  <div class="sin-red" id="sinRed">Sin conexión. Reconéctate a internet para escribirnos.</div>
+  <!-- Inicio: grupos -->
+  <section class="vista oculto" id="vInicio">
+    <div class="barra">
+      <img class="marca" src="/preferente/icon-192.png" alt="">
+      <div class="tit"><b>Línea Preferente</b><small class="oro">Sanitas Perú</small></div>
+      <button class="icono-btn" id="btnMenu" aria-label="Menú"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="5" r="1.2"/><circle cx="12" cy="12" r="1.2"/><circle cx="12" cy="19" r="1.2"/></svg></button>
+    </div>
+    <div class="scroll" id="scrollInicio">
+      <div id="bandas"></div>
+      <div class="buscador"><input type="search" id="buscaGrupo" placeholder="Buscar grupo"></div>
+      <div id="listaGrupos"></div>
+    </div>
+    <button class="fab oculto" id="fabGrupo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Nuevo grupo</button>
+  </section>
 
-  <button class="cta" id="btnChat">
-    <span>Iniciar conversación</span>
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
-  </button>
-  <div class="turno"><i aria-hidden="true"></i>Equipo de turno disponible las 24 horas</div>
+  <!-- Grupo: temas -->
+  <section class="vista oculto" id="vGrupo">
+    <div class="barra">
+      <button class="icono-btn" data-atras aria-label="Volver"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <div class="avatar" id="gAvatar" style="width:38px;height:38px;border-radius:11px;font-size:14px"></div>
+      <button class="tit" id="gTit" style="background:none;border:0;text-align:left;color:inherit;padding:0"><b id="gNombre"></b><small id="gSub"></small></button>
+      <button class="icono-btn" id="btnMiembros" aria-label="Miembros"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="8" r="3.5"/><path d="M2.5 20a6.5 6.5 0 0 1 13 0"/><path d="M16 4.5a3.5 3.5 0 0 1 0 7M18 20a6.5 6.5 0 0 0-3-5.5"/></svg></button>
+    </div>
+    <div class="scroll">
+      <div class="buscador"><input type="search" id="buscaTema" placeholder="Buscar por paciente, DNI o tema"></div>
+      <div id="listaTemas"></div>
+      <div style="height:90px"></div>
+    </div>
+    <button class="fab" id="fabTema"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>Nuevo tema</button>
+  </section>
 
-  <div class="panel-dark caja-instalar" id="cajaInstalar">
-    <b class="tit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="6" y="2.5" width="12" height="19" rx="2.5"/><path d="M12 7v7m-3-3 3 3 3-3"/></svg>Instala la Línea Preferente en tu celular</b>
-    <div id="instalarAndroid">
-      <p>Tenla a un toque, como cualquier app de tu pantalla de inicio.</p>
-      <p class="nota">Si no aparece el botón: toca <b>⋮</b> (arriba a la derecha) y elige <b>Instalar app</b> o <b>Agregar a pantalla principal</b>.</p>
+  <!-- Tema: chat -->
+  <section class="vista oculto" id="vTema">
+    <div class="barra">
+      <button class="icono-btn" data-atras aria-label="Volver"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg></button>
+      <div class="tipo-ico" id="tIco" style="width:38px;height:38px;border-radius:11px;font-size:18px;background:rgba(255,255,255,.08);box-shadow:inset 0 0 0 1px rgba(212,175,90,.4)"></div>
+      <div class="tit"><b id="tTitulo"></b><small id="tSub"></small></div>
     </div>
-    <div id="instalarPc" style="display:none">
-      <p>Ábrela desde su ícono, como un programa más.</p>
-      <p class="nota">En <b>Chrome</b> o <b>Edge</b>, toca el ícono de instalar a la derecha de la barra de direcciones. En otros navegadores, guarda esta página en favoritos (Ctrl + D).</p>
+    <div class="chat" id="chat"></div>
+    <div class="escribiendo" id="escribiendo"></div>
+    <div class="aviso-resuelto oculto" id="avisoResuelto">✓ Tema resuelto. Si escribes, se reabre y vuelve al equipo de turno.</div>
+    <div class="pie">
+      <button class="icono-btn" id="btnAdjuntar" aria-label="Adjuntar archivo"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m21 11-8.6 8.6a5 5 0 0 1-7-7l8.5-8.6a3.3 3.3 0 0 1 4.7 4.7l-8.6 8.6a1.7 1.7 0 0 1-2.4-2.4l8-8"/></svg></button>
+      <textarea id="txtMensaje" rows="1" placeholder="Escribe un mensaje"></textarea>
+      <button class="icono-btn enviar" id="btnEnviar" aria-label="Enviar" disabled><svg viewBox="0 0 24 24" fill="currentColor"><path d="M3.4 20.4 21 12 3.4 3.6 3.4 10l12.6 2-12.6 2z"/></svg></button>
+      <input type="file" id="inArchivo" class="oculto" accept="image/*,application/pdf,.doc,.docx,.xls,.xlsx">
     </div>
-    <div id="instalarIos" style="display:none">
-      <ol>
-        <li>Toca <b>Compartir</b> (□↑), abajo en Safari.</li>
-        <li>Elige <b>Agregar a inicio</b> y luego <b>Agregar</b>.</li>
-      </ol>
-      <p class="nota">Aparecerá el ícono <b>Sanitas Preferente</b> junto a tus otras apps.</p>
-    </div>
-    <button class="instalar" id="btnInstalar">Instalar en este dispositivo</button>
-  </div>
-
-  <h2>Te ayudamos con</h2>
-  <div class="servicios">
-    <div class="servicio">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l2-5 4 10 2-5h6"/></svg>
-      <b>Emergencias<small>Atención inmediata</small></b>
-    </div>
-    <div class="servicio">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/><path d="m9 14 2 2 4-4"/></svg>
-      <b>Autorizaciones<small>y cartas de garantía</small></b>
-    </div>
-    <div class="servicio">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 7h11v9H2z"/><path d="M13 10h4l3 3v3h-7"/><circle cx="6" cy="17.5" r="1.8"/><circle cx="16.5" cy="17.5" r="1.8"/><path d="M7.5 9.5v4M5.5 11.5h4"/></svg>
-      <b>Traslados<small>en ambulancia</small></b>
-    </div>
-    <div class="servicio">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a8 8 0 0 1-11.6 7.1L4 20l1-4.6A8 8 0 1 1 21 12z"/><path d="M8.5 11h7M8.5 14h4"/></svg>
-      <b>Consultas<small>de tus afiliados</small></b>
-    </div>
-  </div>
-
-  <div class="exclusivo">
-    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4.5" y="10.5" width="15" height="10" rx="2"/><path d="M8 10.5V7.5a4 4 0 0 1 8 0v3"/></svg>
-    <div>Canal reservado para contactos habilitados. Validamos tu celular con un código SMS; si tu número aún no tiene acceso, comunícate con tu ejecutivo de Sanitas.</div>
-  </div>
-
-  <div class="panel-dark avisos" id="avisos">
-    <div class="fila"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9"/><path d="M10 20a2 2 0 0 0 4 0"/></svg><div><b id="avisosTitulo">Avisos</b><small id="avisosTexto"></small></div></div>
-    <div class="acciones" id="avisosAcciones"></div>
-    <div class="msg" id="avisosMsg"></div>
-  </div>
-
-  <p class="pie">Sanitas Perú <span>·</span> Línea Preferente</p>
+  </section>
 </div>
 
 <script>
-  // Widget del chat en modo Línea Preferente (data-canal): se conecta con ?canal=preferente y usa su propia sesión.
-  const CLAVE_SESION = "sanitas_webchat_sesion_preferente";
-  const w = document.createElement("script");
-  w.src = "/widget.js"; w.dataset.apiBase = location.origin; w.dataset.canal = "preferente"; w.async = false;
-  document.body.appendChild(w);
+(() => {
+  "use strict";
+  const LS = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { return null; } };
+  const CLAVE_TOKEN = "lp_token";
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const formato = (s) => esc(s).replace(/\*([^*\n]+)\*/g, "<b>$1</b>").replace(/_([^_\n]+)_/g, "<i>$1</i>")
+    .replace(/(https?:\/\/[^\s<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+  const iniciales = (n) => (String(n || "?").trim().split(/\s+/).slice(0, 2).map((p) => p[0]).join("") || "?").toUpperCase();
+  const ICONO = { emergencia: "🚨", autorizacion: "📄", traslado: "🚑", consulta: "💬" };
+  const ESTADO = { abierto: "Abierto", en_atencion: "En atención", resuelto: "Resuelto" };
+  const COLORES = ["#8A3B12", "#1F5A99", "#1E7B4F", "#7A3E9D", "#9C2F4C", "#2D6E73", "#6B5A12"];
+  const colorDe = (id) => COLORES[Math.abs(Number(id) || 0) % COLORES.length];
 
-  // Chat a pantalla completa y sin la burbuja flotante (esta pantalla hace de lanzador).
-  function prepararWidget() {
-    const host = document.getElementById("sanitas-webchat-host");
-    if (!host || !host.shadowRoot) return setTimeout(prepararWidget, 150);
-    const st = document.createElement("style");
-    st.textContent = `
-      .burbuja { display:none !important; }
-      :host(:not(.movil)) .panel { right: max(0px, calc(50% - 240px)); bottom:0; width:min(100vw,480px); height:100dvh; max-height:none; border-radius:0; }
-    `;
-    host.shadowRoot.appendChild(st);
-    window.__sofiBurbuja = () => host.shadowRoot.querySelector(".burbuja");
+  let token = LS(CLAVE_TOKEN);
+  let yo = null, tiposTema = {}, tiposContacto = {}, esPostventa = false;
+  let grupos = [], grupoActual = null, temaActual = null, mensajes = [], vistos = [], ultimoId = 0;
+  let cargandoTema = false, pendienteTema = false;
+
+  // ---------------------------------------------------------------- API
+  async function api(ruta, opciones) {
+    opciones = opciones || {};
+    const h = Object.assign({}, opciones.headers || {});
+    if (token) h.Authorization = "Bearer " + token;
+    if (opciones.json !== undefined) { h["Content-Type"] = "application/json"; opciones.body = JSON.stringify(opciones.json); }
+    const r = await fetch(ruta, { method: opciones.method || (opciones.body ? "POST" : "GET"), headers: h, body: opciones.body });
+    let cuerpo = {};
+    try { cuerpo = await r.json(); } catch (e) { /* sin cuerpo */ }
+    if (r.status === 401) { salir(true); throw new Error(cuerpo.detail || "Tu sesión venció."); }
+    if (!r.ok) throw new Error(cuerpo.detail || "No se pudo completar. Inténtalo de nuevo.");
+    return cuerpo;
   }
-  prepararWidget();
+  function toast(texto) {
+    const t = document.createElement("div"); t.className = "toast"; t.textContent = texto;
+    document.body.appendChild(t); setTimeout(() => t.remove(), 3200);
+  }
+  const hora = (iso) => { try { return new Date(iso).toLocaleTimeString("es-PE", { hour: "2-digit", minute: "2-digit", hour12: false }); } catch (e) { return ""; } };
+  function cuando(iso) {
+    if (!iso) return "";
+    const d = new Date(iso), hoy = new Date();
+    if (d.toDateString() === hoy.toDateString()) return hora(iso);
+    const ayer = new Date(hoy); ayer.setDate(hoy.getDate() - 1);
+    if (d.toDateString() === ayer.toDateString()) return "Ayer";
+    return d.toLocaleDateString("es-PE", { day: "2-digit", month: "2-digit" });
+  }
+  function etiquetaDia(iso) {
+    const d = new Date(iso), hoy = new Date(), ayer = new Date(); ayer.setDate(hoy.getDate() - 1);
+    if (d.toDateString() === hoy.toDateString()) return "Hoy";
+    if (d.toDateString() === ayer.toDateString()) return "Ayer";
+    return d.toLocaleDateString("es-PE", { weekday: "long", day: "numeric", month: "long" });
+  }
 
-  document.getElementById("btnChat").onclick = () => {
-    const b = window.__sofiBurbuja && window.__sofiBurbuja();
-    if (b) b.click();
+  // ---------------------------------------------------------------- Navegación (#/, #/g/ID, #/t/ID)
+  function mostrar(id) {
+    ["vIngreso", "vInicio", "vGrupo", "vTema"].forEach((v) => $(v).classList.toggle("oculto", v !== id));
+  }
+  function ir(hash) { if (location.hash !== hash) location.hash = hash; else enrutar(); }
+  function atras() { if (history.length > 1) history.back(); else ir("#/"); }
+  document.querySelectorAll("[data-atras]").forEach((b) => b.addEventListener("click", atras));
+  window.addEventListener("hashchange", enrutar);
+
+  async function enrutar() {
+    cerrarHojas();
+    if (!token) { mostrar("vIngreso"); return; }
+    const m = location.hash.match(/^#\/(g|t)\/(\d+)/);
+    if (!m) { temaActual = null; grupoActual = null; mostrar("vInicio"); await cargarInicio(); return; }
+    if (m[1] === "g") { temaActual = null; mostrar("vGrupo"); await cargarGrupo(Number(m[2])); return; }
+    mostrar("vTema"); await abrirTema(Number(m[2]));
+  }
+
+  // ---------------------------------------------------------------- Ingreso
+  let celularIngreso = "";
+  $("fCelular").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("errCelular").textContent = ""; $("btnCodigo").disabled = true;
+    try {
+      const r = await api("/lp/auth/codigo", { json: { celular: $("inCelular").value } });
+      celularIngreso = r.celular;
+      $("celMostrado").textContent = r.celular.replace(/(\d{3})(\d{3})(\d{3})/, "$1 $2 $3");
+      $("fCelular").classList.add("oculto"); $("fCodigo").classList.remove("oculto"); $("inCodigo").focus();
+    } catch (err) { $("errCelular").textContent = err.message; }
+    finally { $("btnCodigo").disabled = false; }
+  });
+  $("fCodigo").addEventListener("submit", async (e) => {
+    e.preventDefault();
+    $("errCodigo").textContent = ""; $("btnValidar").disabled = true;
+    try {
+      const r = await api("/lp/auth/validar", { json: { celular: celularIngreso, codigo: $("inCodigo").value } });
+      token = r.token; LS(CLAVE_TOKEN, token);
+      $("inCodigo").value = "";
+      conectarWs(); ir("#/"); activarPushSiYaHayPermiso();
+    } catch (err) { $("errCodigo").textContent = err.message; }
+    finally { $("btnValidar").disabled = false; }
+  });
+  $("inCodigo").addEventListener("input", () => { if ($("inCodigo").value.replace(/\D/g, "").length === 6) $("fCodigo").requestSubmit(); });
+  $("btnOtroNumero").onclick = () => { $("fCodigo").classList.add("oculto"); $("fCelular").classList.remove("oculto"); };
+
+  function salir(vencida) {
+    token = null; LS(CLAVE_TOKEN, null);
+    if (ws) { try { ws.close(); } catch (e) { /* nada */ } }
+    if (vencida) toast("Tu sesión venció. Ingresa de nuevo.");
+    $("fCodigo").classList.add("oculto"); $("fCelular").classList.remove("oculto");
+    mostrar("vIngreso");
+  }
+
+  // ---------------------------------------------------------------- Inicio
+  async function cargarInicio() {
+    try {
+      const r = await api("/lp/yo");
+      yo = r.contacto; tiposTema = r.tipos_tema; tiposContacto = r.tipos_contacto; esPostventa = r.es_postventa; grupos = r.grupos;
+      $("fabGrupo").classList.toggle("oculto", !esPostventa);
+      pintarGrupos(); pintarBandas();
+    } catch (err) { if (token) $("listaGrupos").innerHTML = `<div class="vacio">${esc(err.message)}</div>`; }
+  }
+  function pintarGrupos() {
+    const q = ($("buscaGrupo").value || "").trim().toLowerCase();
+    const lista = grupos.filter((g) => !q || g.nombre.toLowerCase().includes(q));
+    if (!grupos.length) {
+      $("listaGrupos").innerHTML = `<div class="vacio"><b>Aún no estás en ningún grupo</b>${esPostventa ? "Crea el primer grupo con el botón «Nuevo grupo»." : "Cuando Postventa te agregue a tu grupo, aparecerá aquí."}</div>`;
+      return;
+    }
+    $("listaGrupos").innerHTML = `<div class="seccion">Tus grupos</div>` + (lista.map((g) => `
+      <button class="fila" data-g="${g.id}">
+        <div class="avatar">${esc(iniciales(g.nombre))}</div>
+        <div class="cuerpo">
+          <div class="l1"><b>${esc(g.nombre)}</b><time class="${g.no_leidos ? "nuevo" : ""}">${esc(cuando(g.ultimo && g.ultimo.hora))}</time></div>
+          <div class="l2"><span class="txt">${g.ultimo ? esc(g.ultimo.autor + ": " + g.ultimo.texto) : `${g.miembros} miembros`}</span>
+            ${g.abiertos ? `<span class="chip abierto">${g.abiertos} abierto${g.abiertos > 1 ? "s" : ""}</span>` : ""}
+            ${g.no_leidos ? `<span class="contador">${g.no_leidos}</span>` : ""}</div>
+        </div>
+      </button>`).join("") || `<div class="vacio">Sin resultados.</div>`);
+    $("listaGrupos").querySelectorAll("[data-g]").forEach((b) => { b.onclick = () => ir("#/g/" + b.dataset.g); });
+  }
+  $("buscaGrupo").addEventListener("input", pintarGrupos);
+  $("fabGrupo").onclick = () => hojaNuevoGrupo();
+
+  // ---------------------------------------------------------------- Grupo
+  async function cargarGrupo(id) {
+    if (!grupoActual || grupoActual.id !== id) { $("listaTemas").innerHTML = ""; $("gNombre").textContent = ""; $("gSub").textContent = ""; }
+    try {
+      grupoActual = await api("/lp/grupos/" + id);
+      if (!tiposTema || !Object.keys(tiposTema).length) { const r = await api("/lp/yo"); yo = r.contacto; tiposTema = r.tipos_tema; tiposContacto = r.tipos_contacto; esPostventa = r.es_postventa; }
+      $("gNombre").textContent = grupoActual.nombre;
+      $("gAvatar").textContent = iniciales(grupoActual.nombre);
+      $("gSub").textContent = grupoActual.miembros.map((m) => m.yo ? "Tú" : m.nombre.split(" ")[0]).join(", ");
+      pintarTemas();
+    } catch (err) { toast(err.message); ir("#/"); }
+  }
+  function pintarTemas() {
+    if (!grupoActual) return;
+    const q = ($("buscaTema").value || "").trim().toLowerCase();
+    const temas = grupoActual.temas.filter((t) => !q || [t.titulo, t.dni_paciente, t.tipo_nombre, t.creado_por, t.ultimo && t.ultimo.texto].join(" ").toLowerCase().includes(q));
+    if (!grupoActual.temas.length) {
+      $("listaTemas").innerHTML = `<div class="vacio"><b>Sin temas todavía</b>Abre un tema por cada requerimiento: una emergencia, una carta de garantía, un traslado… El equipo de turno lo atiende y todo el grupo lo ve.</div>`;
+      return;
+    }
+    const abiertos = temas.filter((t) => t.estado !== "resuelto"), resueltos = temas.filter((t) => t.estado === "resuelto");
+    const fila = (t) => `
+      <button class="fila" data-t="${t.id}">
+        <div class="tipo-ico">${ICONO[t.tipo] || "💬"}</div>
+        <div class="cuerpo">
+          <div class="l1"><b>${esc(t.titulo || t.tipo_nombre.replace(/^\S+\s/, ""))}</b><time class="${t.no_leidos ? "nuevo" : ""}">${esc(cuando((t.ultimo && t.ultimo.hora) || t.creado_en))}</time></div>
+          <div class="l2"><span class="chip ${t.estado}">${ESTADO[t.estado]}${t.asesor ? " · " + esc(t.asesor.split(" ")[0]) : ""}</span>
+            <span class="txt">${t.dni_paciente ? "🪪 " + esc(t.dni_paciente) + " · " : ""}${t.ultimo ? esc(t.ultimo.autor.split(" ")[0] + ": " + t.ultimo.texto) : ""}</span>
+            ${t.no_leidos ? `<span class="contador">${t.no_leidos}</span>` : ""}</div>
+        </div>
+      </button>`;
+    $("listaTemas").innerHTML = (abiertos.length ? `<div class="seccion">Abiertos</div>` + abiertos.map(fila).join("") : "")
+      + (resueltos.length ? `<div class="seccion">Resueltos</div>` + resueltos.map(fila).join("") : "")
+      + (!temas.length ? `<div class="vacio">Sin resultados.</div>` : "");
+    $("listaTemas").querySelectorAll("[data-t]").forEach((b) => { b.onclick = () => ir("#/t/" + b.dataset.t); });
+  }
+  $("buscaTema").addEventListener("input", pintarTemas);
+  $("fabTema").onclick = () => hojaNuevoTema();
+  $("btnMiembros").onclick = () => hojaMiembros();
+  $("gTit").onclick = () => hojaMiembros();
+
+  // ---------------------------------------------------------------- Tema (chat)
+  async function abrirTema(id) {
+    if (!temaActual || temaActual.id !== id) {
+      temaActual = { id }; mensajes = []; vistos = []; ultimoId = 0;
+      $("chat").innerHTML = ""; $("tTitulo").textContent = ""; $("tSub").textContent = ""; $("escribiendo").textContent = "";
+    }
+    await cargarMensajes(true);
+  }
+  async function cargarMensajes(completo) {
+    if (!temaActual) return;
+    if (cargandoTema) { pendienteTema = true; return; }
+    cargandoTema = true;
+    try {
+      const r = await api(`/lp/temas/${temaActual.id}/mensajes?despues_de=${completo ? 0 : ultimoId}`);
+      temaActual = r.tema;
+      if (completo) mensajes = r.mensajes; else mensajes = mensajes.concat(r.mensajes.filter((m) => !mensajes.some((x) => x.id === m.id)));
+      if (mensajes.length) ultimoId = mensajes[mensajes.length - 1].id;
+      vistos = r.vistos || [];
+      pintarCabeceraTema(); pintarChat(completo || r.mensajes.length > 0);
+    } catch (err) { toast(err.message); if (/acceso/.test(err.message)) atras(); }
+    finally {
+      cargandoTema = false;
+      if (pendienteTema) { pendienteTema = false; cargarMensajes(false); }
+    }
+  }
+  function pintarCabeceraTema() {
+    const t = temaActual;
+    $("tIco").textContent = ICONO[t.tipo] || "💬";
+    $("tTitulo").textContent = t.titulo || (t.tipo_nombre || "").replace(/^\S+\s/, "");
+    $("tSub").textContent = `${ESTADO[t.estado] || ""}${t.asesor ? " · " + t.asesor : ""}${t.dni_paciente ? " · DNI " + t.dni_paciente : ""} · ${t.grupo}`;
+    $("avisoResuelto").classList.toggle("oculto", t.estado !== "resuelto");
+  }
+  const RE_IMG = /\.(jpe?g|png|webp|gif|heic)$/i;
+  function pintarChat(alFinal) {
+    const chat = $("chat");
+    const cerca = chat.scrollHeight - chat.scrollTop - chat.clientHeight < 120;
+    let html = "", diaPrevio = "";
+    mensajes.forEach((m) => {
+      const dia = new Date(m.hora).toDateString();
+      if (dia !== diaPrevio) { html += `<div class="dia"><span>${esc(etiquetaDia(m.hora))}</span></div>`; diaPrevio = dia; }
+      if (m.clase === "sistema") { html += `<div class="sistema"><span>${formato(m.texto || "")}</span></div>`; return; }
+      const clase = m.propio ? "propio" : (m.clase === "sanitas" ? "sanitas" : "otro");
+      const autor = m.propio ? "" : `<span class="autor" style="${m.clase === "miembro" ? "color:" + colorDe(m.autor.length * 7 + m.autor.charCodeAt(0)) : ""}">${esc(m.autor)}<small>${esc(m.rol)}</small></span>`;
+      let cuerpo;
+      if (m.archivo) {
+        const esImg = RE_IMG.test(m.ruta || "");
+        cuerpo = `<button class="adjunto" data-ruta="${esc(m.ruta)}" data-img="${esImg ? 1 : ""}">${esImg ? `<span data-ph>🖼️ Cargando imagen…</span>` : `📎 ${esc(m.nombre_archivo || "Archivo adjunto")}`}</button>`;
+      } else cuerpo = formato(m.texto || "");
+      html += `<div class="burbuja ${clase}" data-id="${m.id}">${autor}${cuerpo}<span class="hora">${hora(m.hora)}</span></div>`;
+    });
+    // "Visto por" debajo de mi último mensaje
+    const mios = mensajes.filter((m) => m.propio);
+    if (mios.length) {
+      const ult = mios[mios.length - 1].id;
+      const quienes = vistos.filter((v) => v.ultimo_mensaje_id >= ult).map((v) => v.nombre.split(" ")[0]);
+      if (quienes.length) html += `<div class="visto">✓✓ Visto por ${esc(quienes.join(", "))}</div>`;
+    }
+    chat.innerHTML = html;
+    chat.querySelectorAll(".adjunto").forEach((b) => {
+      b.onclick = () => abrirArchivo(b.dataset.ruta);
+      if (b.dataset.img) cargarMiniatura(b);
+    });
+    if (alFinal || cerca) chat.scrollTop = chat.scrollHeight;
+  }
+  const cacheUrls = {};
+  async function urlArchivo(ruta) {
+    const c = cacheUrls[ruta];
+    if (c && Date.now() - c.t < 10 * 60 * 1000) return c.url;
+    const r = await api("/lp/archivo?ruta=" + encodeURIComponent(ruta));
+    cacheUrls[ruta] = { url: r.url, t: Date.now() };
+    return r.url;
+  }
+  async function cargarMiniatura(b) {
+    try {
+      const url = await urlArchivo(b.dataset.ruta);
+      const img = new Image(); img.alt = "Imagen adjunta"; img.src = url;
+      img.onload = () => { const ph = b.querySelector("[data-ph]"); if (ph) ph.replaceWith(img); };
+      img.onerror = () => { const ph = b.querySelector("[data-ph]"); if (ph) ph.textContent = "📎 Ver imagen"; };
+    } catch (e) { const ph = b.querySelector("[data-ph]"); if (ph) ph.textContent = "📎 Imagen no disponible"; }
+  }
+  async function abrirArchivo(ruta) {
+    const w = window.open("", "_blank");
+    try { const url = await urlArchivo(ruta); if (w) w.location = url; else location.href = url; }
+    catch (err) { if (w) w.close(); toast(err.message); }
+  }
+
+  const txt = $("txtMensaje");
+  txt.addEventListener("input", () => {
+    txt.style.height = "auto"; txt.style.height = Math.min(120, txt.scrollHeight) + "px";
+    $("btnEnviar").disabled = !txt.value.trim();
+    avisarEscribiendo();
+  });
+  txt.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && window.matchMedia("(hover: hover)").matches) { e.preventDefault(); enviar(); }
+  });
+  $("btnEnviar").onclick = enviar;
+  async function enviar() {
+    const texto = txt.value.trim();
+    if (!texto || !temaActual) return;
+    $("btnEnviar").disabled = true;
+    const provisional = { id: 9e15, clase: "miembro", propio: true, texto, hora: new Date().toISOString(), autor: "", rol: "" };
+    mensajes.push(provisional); pintarChat(true);
+    txt.value = ""; txt.style.height = "auto";
+    try {
+      const r = await api(`/lp/temas/${temaActual.id}/mensajes`, { json: { texto } });
+      if (r.reabierto) toast("Tema reabierto: lo verá el equipo de turno.");
+    } catch (err) { toast(err.message); txt.value = texto; }
+    mensajes = mensajes.filter((m) => m !== provisional);
+    await cargarMensajes(false);
+  }
+  $("btnAdjuntar").onclick = () => $("inArchivo").click();
+  $("inArchivo").addEventListener("change", async () => {
+    const f = $("inArchivo").files[0];
+    $("inArchivo").value = "";
+    if (!f || !temaActual) return;
+    if (f.size > 20 * 1024 * 1024) { toast("El archivo pesa más de 20 MB."); return; }
+    toast("Subiendo archivo…");
+    try {
+      const fd = new FormData();
+      fd.append("file", f); fd.append("conversacion_id", String(temaActual.conversacion_id));
+      const r = await fetch("/upload", { method: "POST", headers: { Authorization: "Bearer " + token }, body: fd });
+      const c = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(c.detail || "No se pudo subir el archivo.");
+      await api(`/lp/temas/${temaActual.id}/mensajes`, { json: { ruta: c.ruta, nombre_archivo: f.name } });
+      await cargarMensajes(false);
+    } catch (err) { toast(err.message); }
+  });
+
+  // ---------------------------------------------------------------- Hojas
+  function hoja(html) {
+    cerrarHojas();
+    const f = document.createElement("div"); f.className = "fondo-hoja";
+    f.innerHTML = `<div class="hoja" role="dialog" aria-modal="true"><div class="asa"></div>${html}</div>`;
+    f.addEventListener("click", (e) => { if (e.target === f) cerrarHojas(); });
+    document.body.appendChild(f);
+    return f.querySelector(".hoja");
+  }
+  function cerrarHojas() { document.querySelectorAll(".fondo-hoja").forEach((h) => h.remove()); }
+
+  function hojaNuevoTema() {
+    const h = hoja(`<h3>Nuevo tema</h3><p class="sub">Lo atiende el equipo de turno y lo ve todo el grupo.</p>
+      <div class="tipos">${Object.entries(tiposTema).map(([k, v]) => `<button type="button" class="tipo-op" data-tipo="${k}"><span>${ICONO[k] || "💬"}</span>${esc(v.replace(/^\S+\s/, ""))}</button>`).join("")}</div>
+      <label class="campo" for="ntTitulo">Asunto <span style="font-weight:400">(opcional)</span></label>
+      <input class="entrada" id="ntTitulo" maxlength="160" placeholder="Ej.: Clínica San Felipe — cirugía programada">
+      <label class="campo" for="ntDni">DNI o CE del paciente</label>
+      <input class="entrada" id="ntDni" maxlength="20" inputmode="numeric" placeholder="12345678">
+      <label class="campo" for="ntDetalle">¿Qué necesitas?</label>
+      <textarea class="entrada" id="ntDetalle" maxlength="4000" placeholder="Cuéntanos el detalle. Luego podrás enviar documentos en el tema."></textarea>
+      <button class="boton" id="ntCrear" disabled>Abrir tema</button><div class="error" id="ntErr"></div>`);
+    let tipo = null;
+    const valida = () => { h.querySelector("#ntCrear").disabled = !tipo || (!h.querySelector("#ntDetalle").value.trim() && tipo !== "emergencia"); };
+    h.querySelectorAll(".tipo-op").forEach((b) => b.onclick = () => {
+      tipo = b.dataset.tipo; h.querySelectorAll(".tipo-op").forEach((x) => x.classList.toggle("sel", x === b)); valida();
+    });
+    h.querySelector("#ntDetalle").addEventListener("input", valida);
+    h.querySelector("#ntCrear").onclick = async () => {
+      const b = h.querySelector("#ntCrear"); b.disabled = true; h.querySelector("#ntErr").textContent = "";
+      try {
+        const r = await api(`/lp/grupos/${grupoActual.id}/temas`, { json: { tipo, titulo: h.querySelector("#ntTitulo").value,
+          dni_paciente: h.querySelector("#ntDni").value, detalle: h.querySelector("#ntDetalle").value } });
+        cerrarHojas(); ir("#/t/" + r.tema_id);
+      } catch (err) { h.querySelector("#ntErr").textContent = err.message; b.disabled = false; }
+    };
+  }
+
+  function hojaMiembros() {
+    if (!grupoActual) return;
+    const admin = grupoActual.puede_administrar;
+    const h = hoja(`<h3>${esc(grupoActual.nombre)}</h3><p class="sub">${grupoActual.miembros.length} miembros · El equipo de turno de Sanitas atiende cada tema.</p>
+      <div id="lm">${grupoActual.miembros.map((m) => `<div class="miembro"><div class="avatar">${esc(iniciales(m.nombre))}</div>
+        <div class="cuerpo"><b>${esc(m.nombre)}${m.yo ? " (tú)" : ""}</b><small>${esc(m.rol)}${m.empresa ? " · " + esc(m.empresa) : ""}${m.celular ? " · " + esc(m.celular) : ""}</small></div>
+        ${admin && !m.yo ? `<button data-quitar="${m.id}" data-n="${esc(m.nombre)}">Quitar</button>` : ""}</div>`).join("")}</div>
+      ${admin ? `<h3 style="font-size:17px;margin-top:20px">Agregar persona</h3>
+        <label class="campo" for="amCel">Celular</label><input class="entrada" id="amCel" inputmode="numeric" maxlength="12" placeholder="987654321">
+        <label class="campo" for="amNom">Nombre y apellido</label><input class="entrada" id="amNom" maxlength="150">
+        <label class="campo" for="amTipo">Tipo</label><select class="entrada" id="amTipo">${Object.entries(tiposContacto).map(([k, v]) => `<option value="${k}">${esc(v)}</option>`).join("")}</select>
+        <label class="campo" for="amEmp">Empresa / corredora <span style="font-weight:400">(opcional)</span></label><input class="entrada" id="amEmp" maxlength="150">
+        <button class="boton" id="amAgregar">Agregar y enviar invitación por SMS</button><div class="error" id="amErr"></div>` : ""}`);
+    h.querySelectorAll("[data-quitar]").forEach((b) => b.onclick = async () => {
+      if (!confirm(`¿Quitar a ${b.dataset.n} del grupo? Ya no verá sus temas.`)) return;
+      try { await api(`/lp/grupos/${grupoActual.id}/miembros/${b.dataset.quitar}`, { method: "DELETE" }); toast("Listo."); await cargarGrupo(grupoActual.id); hojaMiembros(); }
+      catch (err) { toast(err.message); }
+    });
+    const ag = h.querySelector("#amAgregar");
+    if (ag) ag.onclick = async () => {
+      ag.disabled = true; h.querySelector("#amErr").textContent = "";
+      try {
+        const r = await api(`/lp/grupos/${grupoActual.id}/miembros`, { json: { celular: h.querySelector("#amCel").value, nombre: h.querySelector("#amNom").value,
+          tipo: h.querySelector("#amTipo").value, empresa: h.querySelector("#amEmp").value, enviar_sms: true } });
+        toast(r.nuevo_en_grupo ? `${r.nombre} fue agregado${r.sms ? " y recibió el SMS" : ""}.` : `${r.nombre} ya estaba en el grupo.`);
+        await cargarGrupo(grupoActual.id); hojaMiembros();
+      } catch (err) { h.querySelector("#amErr").textContent = err.message; ag.disabled = false; }
+    };
+  }
+
+  function hojaNuevoGrupo() {
+    const h = hoja(`<h3>Nuevo grupo</h3><p class="sub">Un grupo por broker. Luego agrega a sus contactos desde «Miembros».</p>
+      <label class="campo" for="ngNom">Nombre del grupo</label><input class="entrada" id="ngNom" maxlength="120" placeholder="Ej.: Corredora Pacífico Brokers">
+      <button class="boton" id="ngCrear">Crear grupo</button><div class="error" id="ngErr"></div>`);
+    h.querySelector("#ngCrear").onclick = async () => {
+      const b = h.querySelector("#ngCrear"); b.disabled = true;
+      try { const r = await api("/lp/grupos", { json: { nombre: h.querySelector("#ngNom").value } }); cerrarHojas(); ir("#/g/" + r.id); setTimeout(hojaMiembros, 600); }
+      catch (err) { h.querySelector("#ngErr").textContent = err.message; b.disabled = false; }
+    };
+  }
+
+  $("btnMenu").onclick = () => {
+    const h = hoja(`<h3>${esc(yo ? yo.nombre : "")}</h3><p class="sub">${esc(yo ? yo.rol + (yo.empresa ? " · " + yo.empresa : "") : "")}</p>
+      <button class="menu-op" id="mAvisos"><span>🔔</span><span id="mAvisosTxt">Avisos de mensajes nuevos</span></button>
+      <button class="menu-op" id="mInstalar"><span>📲</span>Instalar en este celular</button>
+      <button class="menu-op" id="mSalir"><span>↩︎</span>Cerrar sesión</button>`);
+    estadoPush().then((s) => { const t = h.querySelector("#mAvisosTxt"); if (t) t.textContent = { activo: "Avisos activados ✓ (toca para desactivar)", bloqueado: "Avisos bloqueados en el navegador", no: "Este navegador no permite avisos" }[s] || "Activar avisos de mensajes nuevos"; });
+    h.querySelector("#mAvisos").onclick = async () => { cerrarHojas(); await alternarPush(); };
+    h.querySelector("#mInstalar").onclick = () => { cerrarHojas(); instalar(); };
+    h.querySelector("#mSalir").onclick = () => { if (confirm("¿Cerrar sesión en este dispositivo?")) { cerrarHojas(); salir(false); } };
   };
 
-  // ---- Instalación ----
+  // ---------------------------------------------------------------- Bandas (instalar / avisos)
   const esIos = /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   const instalada = window.matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
-  const esPc = window.matchMedia("(hover: hover) and (pointer: fine)").matches && !esIos;
   let eventoInstalar = null;
-  const btnInstalar = document.getElementById("btnInstalar");
-  const caja = document.getElementById("cajaInstalar");
-  if (!instalada) {
-    caja.style.display = "block";
-    if (esIos) {
-      document.getElementById("instalarAndroid").style.display = "none";
-      document.getElementById("instalarIos").style.display = "block";
-    } else if (esPc) {
-      document.getElementById("instalarAndroid").style.display = "none";
-      document.getElementById("instalarPc").style.display = "block";
+  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); eventoInstalar = e; pintarBandas(); });
+  async function instalar() {
+    if (eventoInstalar) { eventoInstalar.prompt(); await eventoInstalar.userChoice; eventoInstalar = null; pintarBandas(); return; }
+    hoja(`<h3>Instalar la app</h3>${esIos ? `<p class="sub">En Safari toca <b>Compartir</b> (□↑) y luego <b>Agregar a inicio</b>. Aparecerá el ícono <b>Sanitas Preferente</b>.</p>`
+      : `<p class="sub">Toca <b>⋮</b> (arriba a la derecha en Chrome) y elige <b>Instalar app</b> o <b>Agregar a pantalla principal</b>.</p>`}`);
+  }
+  async function pintarBandas() {
+    let html = "";
+    if (!instalada && !LS("lp_banda_instalar_oculta")) html += `<div class="banda"><div><b>Instala la app en tu celular</b>Tus grupos a un toque, como WhatsApp.</div><button data-b="instalar">Instalar</button></div>`;
+    else if ((await estadoPush()) === "inactivo" && !LS("lp_banda_avisos_oculta")) html += `<div class="banda"><div><b>Activa los avisos</b>Entérate cuando te respondan en tus temas.</div><button data-b="avisos">Activar</button></div>`;
+    $("bandas").innerHTML = html;
+    $("bandas").querySelectorAll("[data-b]").forEach((b) => b.onclick = () => {
+      if (b.dataset.b === "instalar") { instalar(); LS("lp_banda_instalar_oculta", "1"); }
+      else { alternarPush(); LS("lp_banda_avisos_oculta", "1"); }
+      setTimeout(pintarBandas, 400);
+    });
+  }
+
+  // ---------------------------------------------------------------- Avisos push
+  const soportaPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  let dispId = LS("lp_dispositivo_id");
+  if (!dispId) {
+    dispId = crypto.randomUUID ? crypto.randomUUID() : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
+    LS("lp_dispositivo_id", dispId);
+  }
+  async function registroSw() {
+    const reg = await navigator.serviceWorker.getRegistration("/preferente");
+    if (reg) return reg;
+    return Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("sw")), 5000))]);
+  }
+  async function estadoPush() {
+    if (!soportaPush) return "no";
+    if (Notification.permission === "denied") return "bloqueado";
+    try { const reg = await registroSw(); const sub = await reg.pushManager.getSubscription(); return Notification.permission === "granted" && sub ? "activo" : "inactivo"; }
+    catch (e) { return "inactivo"; }
+  }
+  function b64aU8(b64) {
+    const pad = "=".repeat((4 - (b64.length % 4)) % 4);
+    const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
+    return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
+  }
+  async function suscribirPush() {
+    const reg = await registroSw();
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const k = await (await fetch("/push/clave")).json();
+      sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aU8(k.clave) });
+    }
+    await api("/lp/push/suscribir", { json: { dispositivo_id: dispId, suscripcion: sub.toJSON() } });
+  }
+  async function alternarPush() {
+    const s = await estadoPush();
+    if (s === "no") { toast(esIos && !instalada ? "En iPhone, instala la app primero (Compartir → Agregar a inicio)." : "Este navegador no permite avisos."); return; }
+    if (s === "bloqueado") { toast("Activa los avisos para este sitio en la configuración del navegador."); return; }
+    try {
+      if (s === "activo") {
+        const reg = await registroSw(); const sub = await reg.pushManager.getSubscription();
+        if (sub) await sub.unsubscribe();
+        await api("/lp/push/cancelar", { json: { dispositivo_id: dispId } });
+        toast("Avisos desactivados."); return;
+      }
+      const p = await Notification.requestPermission();
+      if (p !== "granted") { toast("No se activaron los avisos."); return; }
+      await suscribirPush(); toast("Avisos activados ✓");
+    } catch (e) { toast("No se pudieron cambiar los avisos. Inténtalo de nuevo."); }
+    pintarBandas();
+  }
+  async function activarPushSiYaHayPermiso() {
+    if (soportaPush && Notification.permission === "granted" && token) { try { await suscribirPush(); } catch (e) { /* nada */ } }
+  }
+
+  // ---------------------------------------------------------------- Tiempo real
+  let ws = null, intentos = 0, pingTimer = null, refrescoTimer = null;
+  function conectarWs() {
+    if (!token) return;
+    if (ws && (ws.readyState === 0 || ws.readyState === 1)) return;
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    ws = new WebSocket(`${proto}://${location.host}/ws/lp?token=${encodeURIComponent(token)}`);
+    ws.onopen = () => {
+      intentos = 0; $("estadoRed").classList.add("oculto");
+      clearInterval(pingTimer); pingTimer = setInterval(() => { try { ws.send(JSON.stringify({ type: "ping" })); } catch (e) { /* nada */ } }, 25000);
+      refrescarVista();   // lo que pasó mientras estuvo desconectado
+    };
+    ws.onmessage = (ev) => { let m; try { m = JSON.parse(ev.data); } catch (e) { return; } manejar(m); };
+    ws.onclose = (ev) => {
+      clearInterval(pingTimer);
+      if (ev.code === 4001 || !token) return;
+      $("estadoRed").classList.remove("oculto");
+      setTimeout(conectarWs, Math.min(20000, 1000 * Math.pow(2, intentos++)));
+    };
+  }
+  function refrescarVista() {
+    clearTimeout(refrescoTimer);
+    refrescoTimer = setTimeout(() => {
+      if (!token) return;
+      if (temaActual && temaActual.id && !$("vTema").classList.contains("oculto")) cargarMensajes(false);
+      else if (grupoActual && !$("vGrupo").classList.contains("oculto")) cargarGrupo(grupoActual.id);
+      else if (!$("vInicio").classList.contains("oculto")) cargarInicio();
+    }, 250);
+  }
+  let escribiendoTimer = null;
+  function manejar(m) {
+    const p = m.payload || {};
+    if (m.type === "lp_sesion_vencida") { salir(true); return; }
+    if (m.type === "lp_tema") {
+      if (temaActual && temaActual.id === p.tema_id && !$("vTema").classList.contains("oculto")) {
+        if (p.motivo === "mensaje_miembro" || p.motivo === "mensaje_asesor" || p.motivo === "archivo_asesor") $("escribiendo").textContent = "";
+        cargarMensajes(false);
+      } else refrescarVista();
+    } else if (m.type === "lp_grupo" || m.type === "lp_grupos") {
+      if (grupoActual && grupoActual.id === p.grupo_id && !$("vGrupo").classList.contains("oculto")) cargarGrupo(p.grupo_id);
+      else refrescarVista();
+    } else if (m.type === "lp_visto") {
+      if (temaActual && temaActual.id === p.tema_id) {
+        const v = vistos.find((x) => x.contacto_id === p.contacto_id);
+        if (v) v.ultimo_mensaje_id = Math.max(v.ultimo_mensaje_id, p.ultimo_mensaje_id); else vistos.push(p);
+        pintarChat(false);
+      }
+    } else if (m.type === "lp_escribiendo") {
+      if (temaActual && temaActual.id === p.tema_id) {
+        $("escribiendo").textContent = `${p.nombre.split(" ")[0]} está escribiendo…`;
+        clearTimeout(escribiendoTimer); escribiendoTimer = setTimeout(() => { $("escribiendo").textContent = ""; }, 4000);
+      }
     }
   }
-  window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); eventoInstalar = e; btnInstalar.style.display = "block"; });
-  btnInstalar.onclick = async () => {
-    if (!eventoInstalar) return;
-    eventoInstalar.prompt(); await eventoInstalar.userChoice; eventoInstalar = null; btnInstalar.style.display = "none";
-  };
-  window.addEventListener("appinstalled", () => { caja.style.display = "none"; });
+  let ultimoAvisoEscribiendo = 0;
+  function avisarEscribiendo() {
+    if (!ws || ws.readyState !== 1 || !temaActual || !temaActual.grupo_id) return;
+    if (Date.now() - ultimoAvisoEscribiendo < 2500) return;
+    ultimoAvisoEscribiendo = Date.now();
+    try { ws.send(JSON.stringify({ type: "escribiendo", payload: { grupo_id: temaActual.grupo_id, tema_id: temaActual.id } })); } catch (e) { /* nada */ }
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible" && token) { conectarWs(); refrescarVista(); } });
 
-  // ---- Sin conexión ----
-  const sinRed = document.getElementById("sinRed");
-  const actualizarRed = () => { sinRed.style.display = navigator.onLine ? "none" : "block"; };
-  window.addEventListener("online", actualizarRed); window.addEventListener("offline", actualizarRed); actualizarRed();
-
-  // ---- Avisos push: cuando el asesor responde con el app cerrada ----
-  (function () {
-    const LS = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch (e) { return null; } };
-    let dispId = LS("sofi_dispositivo_id_preferente");
-    if (!dispId) {
-      // El servidor exige hexadecimal con guiones (formato UUID).
-      dispId = crypto.randomUUID ? crypto.randomUUID()
-        : Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, "0")).join("");
-      LS("sofi_dispositivo_id_preferente", dispId);
-    }
-    const modo = instalada ? "app" : "navegador";
-    const soportaPush = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
-    const permisoActual = () => (soportaPush ? Notification.permission : "no_soportado");
-    const token = () => LS(CLAVE_SESION) || null;
-    const urlAbrir = location.origin + "/preferente?ac=1";
-    const post = (ruta, cuerpo, keepalive) => fetch(ruta, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cuerpo), keepalive: !!keepalive });
-    const cajaAv = document.getElementById("avisos"), tit = document.getElementById("avisosTitulo"),
-          txt = document.getElementById("avisosTexto"), acc = document.getElementById("avisosAcciones"), msg = document.getElementById("avisosMsg");
-
-    const visita = (keepalive) => post("/push/visita", { dispositivo_id: dispId, sesion_token: token(), modo, permiso: permisoActual(), url_abrir: urlAbrir }, keepalive)
-      .then((r) => r.ok).catch(() => false);
-
-    function b64aU8(b64) {
-      const pad = "=".repeat((4 - (b64.length % 4)) % 4);
-      const raw = atob((b64 + pad).replace(/-/g, "+").replace(/_/g, "/"));
-      return Uint8Array.from([...raw].map((c) => c.charCodeAt(0)));
-    }
-    async function registro() {
-      const reg = await navigator.serviceWorker.getRegistration("/preferente");
-      if (reg) return reg;
-      return Promise.race([navigator.serviceWorker.ready, new Promise((_, no) => setTimeout(() => no(new Error("sw")), 5000))]);
-    }
-    async function suscribir() {
-      const reg = await registro();
-      let sub = await reg.pushManager.getSubscription();
-      if (!sub) {
-        const k = await (await fetch("/push/clave")).json();
-        sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64aU8(k.clave) });
-      }
-      const r = await post("/push/suscribir", { dispositivo_id: dispId, sesion_token: token(), modo, suscripcion: sub.toJSON(), url_abrir: urlAbrir });
-      if (!r.ok) throw new Error("servidor");
-      return sub;
-    }
-    function boton(texto, fn, principal) {
-      const b = document.createElement("button"); b.textContent = texto; if (principal) b.className = "principal";
-      b.onclick = async () => { b.disabled = true; try { await fn(); } finally { b.disabled = false; } };
-      acc.appendChild(b); return b;
-    }
-    async function pintar() {
-      acc.innerHTML = ""; msg.textContent = "";
-      if (!soportaPush) {
-        if (esIos && !instalada) {
-          cajaAv.style.display = "block"; tit.textContent = "Recibe avisos de tu asesor";
-          txt.textContent = "En iPhone los avisos funcionan cuando instalas el app (Compartir → Agregar a inicio) y la abres desde ese ícono.";
-        }
-        return;
-      }
-      cajaAv.style.display = "block";
-      if (Notification.permission === "denied") {
-        tit.textContent = "Avisos bloqueados";
-        txt.textContent = "Bloqueaste los avisos para este sitio. Actívalos en la configuración del navegador o del teléfono.";
-        return;
-      }
-      const reg = await registro().catch(() => null);
-      const sub = reg ? await reg.pushManager.getSubscription() : null;
-      if (Notification.permission === "granted" && sub) {
-        tit.textContent = "Avisos activados ✓";
-        txt.textContent = "Te avisaremos cuando tu asesor te responda, aunque tengas el app cerrada.";
-        boton("Enviarme un aviso de prueba", async () => {
-          const r = await (await post("/push/prueba", { dispositivo_id: dispId })).json().catch(() => ({}));
-          msg.textContent = r.ok ? "Listo: en unos segundos te llegará un aviso." : "No se pudo enviar el aviso de prueba.";
-        });
-        boton("Desactivar", async () => {
-          await sub.unsubscribe().catch(() => {});
-          await post("/push/cancelar", { dispositivo_id: dispId }).catch(() => {});
-          await pintar();
-        });
-        return;
-      }
-      tit.textContent = "Activa los avisos";
-      txt.textContent = "Entérate al instante cuando tu asesor te responda. No mostramos datos de salud en el aviso.";
-      boton("Activar avisos", async () => {
-        try {
-          const p = await Notification.requestPermission();
-          if (p !== "granted") { await visita(); await pintar(); return; }
-          await suscribir();
-          await pintar();
-        } catch (e) { msg.textContent = "No se pudieron activar los avisos. Intenta de nuevo en un momento."; }
-      }, true);
-    }
-
-    (async function () {
-      let habilitado = true;
-      try { const r = await fetch("/push/clave"); habilitado = r.ok; } catch (e) { habilitado = false; }
-      visita();
-      if (!habilitado) return;
-      await pintar();
-      if (soportaPush && Notification.permission === "granted") { try { await suscribir(); } catch (e) { /* nada */ } }
-    })();
-    document.getElementById("btnChat").addEventListener("click", () => setTimeout(() => visita(), 15000));
-    document.addEventListener("visibilitychange", () => { if (document.visibilityState === "hidden") visita(true); });
-  })();
-
+  // ---------------------------------------------------------------- Arranque
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/preferente-sw.js", { scope: "/preferente" }).catch(() => {});
+  if (token) { conectarWs(); activarPushSiYaHayPermiso(); }
+  enrutar();
+})();
 </script>
 </body>
 </html>

@@ -51,6 +51,12 @@ DIAS_ACTIVO = 30
 # chat, la campaña ni nada de salud (la notificación se ve en la pantalla de bloqueo).
 # Poner PUSH_PERSONALIZAR=no en el servicio quita también los nombres.
 PLANTILLAS = {
+    # Línea Preferente (grupos): {Asesor} = quien escribió (asesor de turno o un miembro del grupo).
+    "lp_mensaje": [
+        ("⭐ Línea Preferente", "{Asesor} escribió en uno de tus temas. Toca para verlo."),
+        ("Nuevo mensaje en la Línea Preferente", "{Asesor} respondió en un tema en el que participas."),
+        ("⭐ {Asesor} te escribió", "Hay novedades en uno de tus temas de la Línea Preferente."),
+    ],
     "respuesta": [
         ("{Asesor} te respondió", "{hola}. Tu consulta ya tiene respuesta, toca para verla."),
         ("Novedad de {asesor}", "Hay un mensaje nuevo en tu conversación con Sanitas."),
