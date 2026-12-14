@@ -9984,6 +9984,18 @@ async def ws_asesor(websocket: WebSocket, token: str, pausado: int = 0):
                     "id": payload.get("id"), "enviado": True, **r}})
                 await _enviar_tareas(asesor_id)
 
+            elif tipo == "tramite_no_atender":
+                # Backoffice: el trámite firmado no se pudo atender (p. ej. no existe la constancia): carta PDF con el
+                # motivo al cliente por Danaconnect 622182 y el trámite se cierra como «no atendido».
+                if not es_backoffice:
+                    r = {"ok": False, "motivo": "Solo el equipo de backoffice atiende trámites."}
+                else:
+                    r = await asyncio.to_thread(siniestralidad.no_atender, asesor_id, payload.get("id"),
+                                                str(payload.get("codigo") or ""), str(payload.get("detalle") or ""))
+                await manager.enviar_a_asesor(asesor_id, {"type": "tramite_resultado", "payload": {
+                    "id": payload.get("id"), "no_atendido": True, **r}})
+                await _enviar_tareas(asesor_id)
+
             elif tipo == "plan_atender":
                 # Backoffice: sube el PDF del plan (o elige el código de un plan ya cargado).
                 try:

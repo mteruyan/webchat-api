@@ -1,6 +1,6 @@
 /* Seguimiento de formatos (asesor y supervisor): los últimos formatos enviados —por un asesor o por el propio cliente
  * desde «Trámites Administrativos» del widget— con su estado: Pendiente por firmar, Abierto, Firmado, Atendido,
- * Vencido o Anulado. Los firmados se pueden marcar como «Atendido».
+ * No se pudo atender (el backoffice respondió con una carta y el motivo), Vencido o Anulado. Los firmados se pueden marcar como «Atendido».
  * Se descarga la primera vez que se abre (lo carga formatos_menu.js). Usa tokenGuardado, urlBaseGuardada, urlArchivo()
  * y escapeHtml() de las consolas. Expone window.abrirSeguimientoFormatos(). */
 (function () {
@@ -11,10 +11,11 @@
     abierto:   ['Abierto (sin firmar)', '#8A5A00', '#FFF4DE'],
     firmado:   ['Firmado', '#197A54', '#E3F5EC'],
     atendido:  ['Atendido', '#0A4C8C', '#E4EFFA'],
+    no_atendido: ['No se pudo atender', '#C0392B', '#FDECEA'],
     vencido:   ['Vencido', '#8A97A6', '#F1F3F5'],
     anulado:   ['Anulado', '#8A97A6', '#F1F3F5']
   };
-  var ORDEN = ['pendiente', 'abierto', 'firmado', 'atendido', 'vencido', 'anulado'];
+  var ORDEN = ['pendiente', 'abierto', 'firmado', 'atendido', 'no_atendido', 'vencido', 'anulado'];
   var FORMATOS = [['', 'Todos los formatos'], ['SINIESTRALIDAD', 'Siniestralidad'], ['AFILIACION', 'Afiliación'], ['CONST_DESAFILIACION', 'Const. desafiliación'], ['LATENCIA', 'Latencia'],
                   ['REEMBOLSO', 'Reembolso'], ['RENOVACION', 'Renovación'], ['DESAFILIACION', 'Desafiliación']];
   var CAMPO = 'padding:8px 10px;border:1px solid #C9D6E4;border-radius:8px;font-size:13px;font-family:inherit;background:#fff;box-sizing:border-box';
@@ -42,6 +43,8 @@
 
   function fechaClave(x) {
     if (x.estado === 'atendido') return 'Atendido ' + esc(x.atendido) + (x.atendido_por ? ' por ' + esc(x.atendido_por) : '');
+    if (x.estado === 'no_atendido') return 'Respondido ' + esc(x.atendido) + (x.atendido_por ? ' por ' + esc(x.atendido_por) : '') +
+      (x.no_atendido_motivo ? '<br><span style="color:#C0392B">Motivo: ' + esc(x.no_atendido_motivo) + '</span>' : '');
     if (x.estado === 'firmado') return 'Firmado ' + esc(x.firmado);
     if (x.estado === 'abierto') return 'Abierto ' + esc(x.abierto) + ' · vence ' + esc(x.vence);
     if (x.estado === 'pendiente') return 'Vence ' + esc(x.vence);
@@ -83,6 +86,7 @@
       var falla = x.correo_ok === false ? ' <span style="color:#C0392B">⚠️ el correo falló</span>' : '';
       var acciones = '';
       if (x.ruta_pdf) acciones += '<a href="' + urlArchivo(x.ruta_pdf) + '" target="_blank" rel="noopener" style="color:#0A4C8C;font-weight:700;text-decoration:none;white-space:nowrap">📄 Ver PDF</a>';
+      if (x.ruta_respuesta) acciones += '<a href="' + urlArchivo(x.ruta_respuesta) + '" target="_blank" rel="noopener" style="margin-top:4px;color:#C0392B;font-weight:700;text-decoration:none;white-space:nowrap">✉️ Ver carta</a>';
       if (x.estado === 'firmado') acciones += '<button type="button" data-atender="' + x.id + '" style="margin-top:6px;border:0;border-radius:8px;background:#197A54;color:#fff;font-weight:700;font-size:12px;padding:6px 10px;cursor:pointer">✔ Marcar atendido</button>';
       if (x.estado === 'atendido') acciones += '<button type="button" data-desatender="' + x.id + '" style="margin-top:6px;border:0;background:none;color:#6B7A8A;font-size:12px;cursor:pointer;text-decoration:underline">Quitar atendido</button>';
       return '<div style="display:flex;gap:10px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-top:1px solid #EEF2F6">' +
@@ -180,16 +184,17 @@
       tarjeta('Por atender', t.por_atender, 'Ya firmó el cliente', '#B45309', '#FFF7E8') +
       tarjeta('Esperando firma', t.esperando_firma, 'Recibieron el correo, aún no firman', '#4A5B70', '#F4F7FA') +
       tarjeta('Atendidos', t.atendidos, 'En los últimos ' + r.dias + ' días', '#197A54', '#E8F6EF') +
+      tarjeta('No se pudo atender', t.no_atendidos || 0, 'Respondidos con carta y motivo', '#C0392B', '#FDECEA') +
       tarjeta('Sin asignar', t.sin_asignar, t.sin_asignar ? 'Sin asesor de backoffice disponible (conectado y sin pausa)' : 'Todo asignado', t.sin_asignar ? '#C0392B' : '#197A54', t.sin_asignar ? '#FDECEA' : '#F4F7FA') + '</div>' +
       '<div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;font-size:12.5px;color:#1F2D3D">' +
         '<div style="flex:1;min-width:200px;background:#F4F7FA;border-radius:10px;padding:9px 12px">⏱️ <b>Firmado esperando más tiempo:</b> ' + dur(r.espera_max_min) + '</div>' +
         '<div style="flex:1;min-width:200px;background:#F4F7FA;border-radius:10px;padding:9px 12px">⌛ <b>Espera media de los por atender:</b> ' + dur(r.espera_media_min) + '</div>' +
-        '<div style="flex:1;min-width:200px;background:#F4F7FA;border-radius:10px;padding:9px 12px">✔ <b>Tiempo medio de atención</b> (firma → atendido): ' + dur(r.tiempo_atencion_medio_min) + '</div></div>' +
-      '<div style="font-size:12.5px;color:#4A5B70;margin-bottom:12px">En los últimos ' + r.dias + ' días: <b>' + t.solicitados + '</b> solicitados · <b>' + t.firmados + '</b> firmados · <b>' + t.atendidos + '</b> atendidos · ' + t.vencidos + ' vencidos sin firma · ' + t.anulados + ' anulados.</div>' +
+        '<div style="flex:1;min-width:200px;background:#F4F7FA;border-radius:10px;padding:9px 12px">✔ <b>Tiempo medio de atención</b> (firma → respuesta): ' + dur(r.tiempo_atencion_medio_min) + '</div></div>' +
+      '<div style="font-size:12.5px;color:#4A5B70;margin-bottom:12px">En los últimos ' + r.dias + ' días: <b>' + t.solicitados + '</b> solicitados · <b>' + t.firmados + '</b> firmados · <b>' + t.atendidos + '</b> atendidos · <b>' + (t.no_atendidos || 0) + '</b> no se pudieron atender · ' + t.vencidos + ' vencidos sin firma · ' + t.anulados + ' anulados.</div>' +
       '<div style="font-weight:700;margin:12px 0 4px">Por formato</div>' +
-      tabla(['Formato', 'Esperando firma', 'Por atender', 'Atendidos'], r.por_formato.map(function (f) { return [esc(f.formato_nombre), f.esperando_firma, f.por_atender, f.atendidos]; })) +
+      tabla(['Formato', 'Esperando firma', 'Por atender', 'Atendidos', 'No atendidos'], r.por_formato.map(function (f) { return [esc(f.formato_nombre), f.esperando_firma, f.por_atender, f.atendidos, f.no_atendidos || 0]; })) +
       '<div style="font-weight:700;margin:14px 0 4px">Por asesor de backoffice</div>' +
-      tabla(['Asesor', 'Esperando firma', 'Por atender', 'Atendidos', 'Tiempo medio'], r.por_asesor.map(function (a) { return [esc(a.asesor), a.esperando_firma, a.por_atender, a.atendidos, dur(a.tiempo_medio_min)]; })) +
+      tabla(['Asesor', 'Esperando firma', 'Por atender', 'Atendidos', 'No atendidos', 'Tiempo medio'], r.por_asesor.map(function (a) { return [esc(a.asesor), a.esperando_firma, a.por_atender, a.atendidos, a.no_atendidos || 0, dur(a.tiempo_medio_min)]; })) +
       '<div style="font-weight:700;margin:14px 0 6px">Por día</div>' + barras(r.por_dia) +
       '<div style="font-weight:700;margin:14px 0 4px">Los que más llevan esperando atención</div>' +
       tabla(['Cliente', 'Formato', 'Asignado a', 'Esperando'], r.mas_antiguos.map(function (m) { return [esc(m.nombre || '—'), esc(m.formato_nombre), esc(m.asesor || 'Sin asignar'), dur(m.espera_min)]; }));

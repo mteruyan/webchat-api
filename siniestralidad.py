@@ -629,6 +629,99 @@ def enviar_reporte(staff_id: int, sid, ruta: str, nombre_archivo: str = "") -> d
     return {"ok": True, "correo": correo}
 
 
+def no_atender(staff_id: int, sid, codigo, detalle="") -> dict:
+    """Backoffice: responde que el trámite (ya firmado) NO se pudo atender. Genera una carta PDF con el motivo, la envía
+    al cliente por la plantilla del reporte (Danaconnect 622182) y cierra el trámite (atendido_en + no_atendido_codigo).
+    Llamada de red: usar fuera del hilo principal."""
+    try:
+        sid = int(sid)
+    except (TypeError, ValueError):
+        return {"ok": False, "motivo": "Trámite no válido."}
+    codigo = str(codigo or "").strip().upper()
+    detalle = re.sub(r"\s+", " ", str(detalle or "")).strip()[:MAX_DETALLE_NO_ATENDIDO]
+    motivo_def = MOTIVOS_NO_ATENDIDO.get(codigo)
+    if not motivo_def:
+        return {"ok": False, "motivo": "Elige el motivo."}
+    if codigo == "OTRO" and len(detalle) < 10:
+        return {"ok": False, "motivo": "Escribe el motivo que leerá el cliente (mínimo 10 caracteres)."}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""SELECT formato, estado, nombre, correo, datos, n_documento, firmado_en, atendido_en,
+                                  no_atendido_codigo
+                           FROM solicitudes_siniestralidad WHERE id = %s""", (sid,))
+            fila = cur.fetchone()
+        conn.rollback()
+    except Exception as e:  # noqa: BLE001
+        conn.rollback()
+        if _falta_migracion(e) or "no_atendido" in str(e):
+            return {"ok": False, "motivo": "Falta ejecutar migracion_tramites_no_atendido.sql."}
+        logger.exception("siniestralidad: no se pudo leer el trámite %s", sid)
+        return {"ok": False, "motivo": "No se pudo leer el trámite. Intenta de nuevo."}
+    finally:
+        release_connection(conn)
+    if not fila:
+        return {"ok": False, "motivo": "No encontramos el trámite."}
+    formato, estado, nombre, correo, datos, ndoc, firmado_en, atendido_en, _ = fila
+    f = formato_de(formato)
+    if motivo_def["formatos"] is not None and f not in motivo_def["formatos"]:
+        return {"ok": False, "motivo": "Ese motivo no aplica a este trámite."}
+    if estado != "firmado":
+        return {"ok": False, "motivo": "El cliente aún no firma la solicitud."}
+    if atendido_en:
+        return {"ok": False, "motivo": "Este trámite ya fue atendido."}
+    d = datos if isinstance(datos, dict) else {}
+    correo = (d.get("correo") or correo or "").strip()
+    nombre = d.get("nombre") or nombre or ""
+    if not correo:
+        return {"ok": False, "motivo": "El trámite no tiene correo del cliente."}
+    # Texto que lee el cliente: el del motivo elegido (+ el detalle, si el asesor lo escribió) o el texto libre.
+    if codigo == "OTRO":
+        texto_cliente = detalle
+    else:
+        texto_cliente = motivo_def["texto"] + (f" {detalle}" if detalle else "")
+    ahora = datetime.now(LIMA_TZ)
+    try:
+        pdf = _pdf_no_atendido(f, nombre, d.get("n_documento") or ndoc or "", d.get("tipo_documento") or "DNI",
+                               texto_cliente, firmado_en, ahora, sid)
+    except Exception:  # noqa: BLE001
+        logger.exception("siniestralidad: no se pudo generar la carta de no atendido (trámite %s)", sid)
+        return {"ok": False, "motivo": "No se pudo generar la carta. Intenta de nuevo."}
+    ruta = f"webchat/siniestralidad/{sid}/{uuid.uuid4().hex}.pdf"
+    try:
+        SUBIR(ruta, pdf, "application/pdf")
+    except Exception:  # noqa: BLE001
+        logger.exception("siniestralidad: no se pudo guardar la carta de no atendido (trámite %s)", sid)
+        return {"ok": False, "motivo": "No se pudo guardar la carta. Intenta de nuevo."}
+    nombre_archivo = f"Respuesta_{FORMATOS[f]['archivo']}_{sid}.pdf"
+    file_id, error = _subir_archivo_dana(pdf, nombre_archivo, "application/pdf")
+    if not file_id:
+        return {"ok": False, "motivo": f"No se pudo subir la carta a Danaconnect ({error}). Intenta de nuevo."}
+    payload = {"NOMBRE": _primer_nombre(nombre) or "cliente", "EMAIL": correo,
+               "SUBJECT": f"Respuesta a tu solicitud de {NOMBRE_FORMATO_CORREO[f]}", "ADJUNTO": file_id}
+    ok, error = _post_danaconnect(DANA_CONV_REPORTE, payload, "carta de no atendido")
+    if not ok:
+        return {"ok": False, "motivo": f"No se pudo enviar el correo ({error}). Intenta de nuevo."}
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            cur.execute("""UPDATE solicitudes_siniestralidad
+                           SET atendido_en = now(), atendido_por = %s, no_atendido_codigo = %s,
+                               no_atendido_motivo = %s, reporte_enviado_en = now(), reporte_enviado_por = %s,
+                               reporte_ruta = %s, reporte_nombre = %s
+                           WHERE id = %s AND atendido_en IS NULL""",
+                        (staff_id, codigo, texto_cliente, staff_id, ruta, nombre_archivo[:200], sid))
+        conn.commit()
+    except Exception:  # noqa: BLE001 — el correo ya salió; solo falló el registro
+        conn.rollback()
+        logger.exception("siniestralidad: la carta de no atendido %s se envió pero no se pudo registrar", sid)
+        return {"ok": False, "motivo": "El correo salió, pero no se pudo cerrar el trámite. Avísale al supervisor."}
+    finally:
+        release_connection(conn)
+    logger.info("siniestralidad: trámite %s respondido como no atendido (%s) por %s", sid, codigo, staff_id)
+    return {"ok": True, "correo": correo}
+
+
 def bandeja_asesor(asesor_id: int, dias: int = 15, sin_conversacion: bool = False) -> list:
     """Solicitudes enviadas por el asesor en los últimos días (para su bandeja). sin_conversacion=True: solo las
     enviadas desde el menú «Formatos» (sin conversación)."""
@@ -760,13 +853,39 @@ def buscar_firmados(texto) -> dict:
     return {"ok": True, "criterio": etiqueta, "valor": valor, "resultados": resultados}
 
 
-ESTADOS_SEGUIMIENTO = ("pendiente", "abierto", "firmado", "atendido", "vencido", "anulado")
+ESTADOS_SEGUIMIENTO = ("pendiente", "abierto", "firmado", "atendido", "no_atendido", "vencido", "anulado")
+
+# «No se pudo atender» (dic-2026): el backoffice cierra un trámite firmado sin entregar lo pedido (p. ej. no existe la
+# constancia) y el cliente recibe una carta PDF con el motivo, por la misma plantilla del reporte (Danaconnect 622182).
+# texto = lo que lee el cliente en la carta; formatos = a qué trámites aplica (None = todos).
+MOTIVOS_NO_ATENDIDO = {
+    "NO_REGISTRA": {"etiqueta": "No registra afiliación", "formatos": None,
+                    "texto": "No encontramos una afiliación registrada con los datos indicados en su solicitud."},
+    "NO_COINCIDE": {"etiqueta": "Contrato/datos no coinciden", "formatos": None,
+                    "texto": "El número de contrato o los datos indicados en su solicitud no coinciden con "
+                             "nuestros registros."},
+    "VIGENTE": {"etiqueta": "Afiliación aún vigente", "formatos": ("CONST_DESAFILIACION",),
+                "texto": "Su afiliación se encuentra vigente, por lo que no corresponde emitir una constancia "
+                         "de desafiliación."},
+    "OTRO": {"etiqueta": "Otro motivo (escribirlo)", "formatos": None, "texto": ""},
+}
+MAX_DETALLE_NO_ATENDIDO = 500
 
 
-def _estado_seguimiento(estado, vence, atendido, ahora) -> str:
-    """Estado que ve el personal: pendiente por firmar, abierto (sin firmar), firmado, atendido, vencido o anulado."""
+def motivos_no_atendido_de(formato: str) -> list:
+    """Motivos que el backoffice puede elegir para un trámite de este formato (para la consola)."""
+    f = formato_de(formato)
+    return [{"codigo": k, "etiqueta": v["etiqueta"], "texto": v["texto"]}
+            for k, v in MOTIVOS_NO_ATENDIDO.items() if v["formatos"] is None or f in v["formatos"]]
+
+
+def _estado_seguimiento(estado, vence, atendido, ahora, no_atendido=None) -> str:
+    """Estado que ve el personal: pendiente por firmar, abierto (sin firmar), firmado, atendido, no atendido (se
+    respondió que no se pudo atender), vencido o anulado."""
     if estado == "firmado":
-        return "atendido" if atendido else "firmado"
+        if not atendido:
+            return "firmado"
+        return "no_atendido" if no_atendido else "atendido"
     if estado == "anulado":
         return "anulado"
     if vence and vence < ahora:
@@ -810,7 +929,8 @@ def listar_seguimiento(estado: str = "", formato: str = "", origen: str = "", q:
             cur.execute(f"""SELECT s.id, s.formato, s.nombre, s.n_documento, s.contrato, s.correo, s.celular, s.estado,
                                    s.creado_en, s.vence_en, s.abierto_en, s.firmado_en, s.ruta_pdf, s.datos,
                                    s.asesor_id, COALESCE(a.nombre_display, a.nombre), s.conversacion_id, s.correo_ok,
-                                   s.atendido_en, COALESCE(t.nombre_display, t.nombre), COALESCE(b.nombre_display, b.nombre)
+                                   s.atendido_en, COALESCE(t.nombre_display, t.nombre), COALESCE(b.nombre_display, b.nombre),
+                                   s.no_atendido_codigo, s.no_atendido_motivo, s.reporte_ruta
                             FROM solicitudes_siniestralidad s
                             LEFT JOIN asesores a ON a.id = s.asesor_id
                             LEFT JOIN asesores t ON t.id = s.atendido_por
@@ -822,7 +942,8 @@ def listar_seguimiento(estado: str = "", formato: str = "", origen: str = "", q:
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         if _falta_migracion(e) or "atendido" in str(e) or "bo_asesor" in str(e) or "celular" in str(e):
-            return {"ok": False, "motivo": "Falta ejecutar migracion_tramites_autoservicio.sql (y migracion_tramites_backoffice.sql)."}
+            return {"ok": False, "motivo": "Falta ejecutar una migración de trámites (la última: "
+                                           "migracion_tramites_no_atendido.sql)."}
         logger.exception("siniestralidad: no se pudo listar el seguimiento")
         return {"ok": False, "motivo": "No se pudo cargar el seguimiento. Intenta de nuevo."}
     finally:
@@ -831,8 +952,8 @@ def listar_seguimiento(estado: str = "", formato: str = "", origen: str = "", q:
     conteo = {e: 0 for e in ESTADOS_SEGUIMIENTO}
     items = []
     for (sid, fmt, nombre, ndoc, contrato, correo, celular, est, creado, vence, abierto, firmado, ruta, datos, asesor_id,
-         asesor, conv, c_ok, atendido_en, atendido_por, backoffice) in filas:
-        e = _estado_seguimiento(est, vence, atendido_en, ahora)
+         asesor, conv, c_ok, atendido_en, atendido_por, backoffice, na_codigo, na_motivo, respuesta) in filas:
+        e = _estado_seguimiento(est, vence, atendido_en, ahora, na_codigo)
         conteo[e] += 1
         if estado and estado != e:
             continue
@@ -845,7 +966,9 @@ def listar_seguimiento(estado: str = "", formato: str = "", origen: str = "", q:
             "origen": "asesor" if asesor_id else "cliente", "enviado_por": asesor or "",
             "creado": _fecha_hora(creado), "vence": _fecha_hora(vence), "abierto": _fecha_hora(abierto),
             "firmado": _fecha_hora(firmado), "atendido": _fecha_hora(atendido_en), "atendido_por": atendido_por or "",
-            "ruta_pdf": ruta or "", "conversacion_id": conv, "correo_ok": c_ok, "backoffice": backoffice or ""})
+            "ruta_pdf": ruta or "", "conversacion_id": conv, "correo_ok": c_ok, "backoffice": backoffice or "",
+            "no_atendido_motivo": (na_motivo or "") if e == "no_atendido" else "",
+            "ruta_respuesta": (respuesta or "") if e == "no_atendido" else ""})
     return {"ok": True, "conteo": conteo, "total": sum(conteo.values()), "resultados": items[:limite],
             "hay_mas": len(items) > limite}
 
@@ -933,7 +1056,8 @@ def tramites_de_asesor(asesor_id: int) -> list:
             "nombre": d.get("nombre") or nombre or "", "n_documento": d.get("n_documento") or ndoc or "",
             "celular": cel or "", "correo": d.get("correo") or correo or "", "contrato": contrato or "",
             "creado_en": creado.isoformat() if creado else None, "vence_en": vence.isoformat() if vence else None,
-            "firmado_en": firmado.isoformat() if firmado else None, "ruta_pdf": ruta or "", "conversacion_id": conv})
+            "firmado_en": firmado.isoformat() if firmado else None, "ruta_pdf": ruta or "", "conversacion_id": conv,
+            "motivos_no_atendido": motivos_no_atendido_de(f)})
     return resultado
 
 
@@ -972,7 +1096,8 @@ def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
         with conn.cursor() as cur:
             cur.execute(f"""SELECT s.id, s.formato, s.estado, s.creado_en, s.vence_en, s.firmado_en, s.atendido_en,
                                    s.nombre, s.datos->>'nombre', s.asesor_id, s.bo_asesor_id, s.atendido_por,
-                                   COALESCE(b.nombre_display, b.nombre), COALESCE(t.nombre_display, t.nombre)
+                                   COALESCE(b.nombre_display, b.nombre), COALESCE(t.nombre_display, t.nombre),
+                                   s.no_atendido_codigo
                             FROM solicitudes_siniestralidad s
                             LEFT JOIN asesores b ON b.id = s.bo_asesor_id
                             LEFT JOIN asesores t ON t.id = s.atendido_por
@@ -985,7 +1110,8 @@ def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
     except Exception as e:  # noqa: BLE001
         conn.rollback()
         if _falta_migracion(e) or "atendido" in str(e) or "bo_asesor" in str(e):
-            return {"ok": False, "motivo": "Falta ejecutar migracion_tramites_autoservicio.sql y migracion_tramites_backoffice.sql."}
+            return {"ok": False, "motivo": "Falta ejecutar una migración de trámites (la última: "
+                                           "migracion_tramites_no_atendido.sql)."}
         logger.exception("siniestralidad: no se pudo armar el resumen de trámites")
         return {"ok": False, "motivo": "No se pudo cargar el resumen. Intenta de nuevo."}
     finally:
@@ -994,25 +1120,25 @@ def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
     ahora = datetime.now(LIMA_TZ)
     desde = ahora - timedelta(days=dias)
     tot = {"esperando_firma": 0, "por_atender": 0, "sin_asignar": 0, "solicitados": 0, "firmados": 0, "atendidos": 0,
-           "vencidos": 0, "anulados": 0}
+           "no_atendidos": 0, "vencidos": 0, "anulados": 0}
     por_formato, por_asesor, por_dia, espera, tiempos, antiguos = {}, {}, {}, [], [], []
 
     def _fmt(f):
         return por_formato.setdefault(f, {"formato": f, "formato_nombre": FORMATOS[f]["corto"], "esperando_firma": 0,
-                                          "por_atender": 0, "atendidos": 0})
+                                          "por_atender": 0, "atendidos": 0, "no_atendidos": 0})
 
     def _aso(nombre):
         return por_asesor.setdefault(nombre, {"asesor": nombre, "por_atender": 0, "esperando_firma": 0, "atendidos": 0,
-                                              "tiempos": []})
+                                              "no_atendidos": 0, "tiempos": []})
 
     def _dia(d):
         return por_dia.setdefault(d.astimezone(LIMA_TZ).strftime("%Y-%m-%d"),
                                   {"solicitados": 0, "firmados": 0, "atendidos": 0})
 
     for (sid, fmt, est, creado, vence, firmado, atendido, nombre, nombre_d, asesor_id, bo_id, at_por, bo_nombre,
-         at_nombre) in filas:
+         at_nombre, na_codigo) in filas:
         f = formato_de(fmt)
-        e = _estado_seguimiento(est, vence, atendido, ahora)
+        e = _estado_seguimiento(est, vence, atendido, ahora, na_codigo)
         en_periodo = creado >= desde
         if en_periodo:
             tot["solicitados"] += 1
@@ -1043,6 +1169,15 @@ def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
                 _aso(quien)["atendidos"] += 1
                 if firmado: _aso(quien)["tiempos"].append(atendido - firmado)
             if firmado: tiempos.append(atendido - firmado)
+        if e == "no_atendido" and atendido and atendido >= desde:
+            # Respondido «no se pudo atender»: cuenta aparte, pero su tiempo de respuesta sí entra en los promedios.
+            tot["no_atendidos"] += 1
+            _fmt(f)["no_atendidos"] += 1
+            quien = at_nombre or bo_nombre
+            if quien:
+                _aso(quien)["no_atendidos"] += 1
+                if firmado: _aso(quien)["tiempos"].append(atendido - firmado)
+            if firmado: tiempos.append(atendido - firmado)
 
     antiguos.sort(key=lambda x: x[0])
     asesores = []
@@ -1050,7 +1185,8 @@ def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
         t = a.pop("tiempos")
         a["tiempo_medio_min"] = _minutos(sum(t, timedelta()) / len(t)) if t else None
         asesores.append(a)
-    asesores.sort(key=lambda a: (-(a["por_atender"] + a["esperando_firma"]), -a["atendidos"], a["asesor"]))
+    asesores.sort(key=lambda a: (-(a["por_atender"] + a["esperando_firma"]), -(a["atendidos"] + a["no_atendidos"]),
+                                 a["asesor"]))
     dias_lista = []
     for i in range(min(dias, 31) - 1, -1, -1):
         d = (ahora - timedelta(days=i)).strftime("%Y-%m-%d")
@@ -1059,7 +1195,8 @@ def resumen_tramites(dias: int = 7, origen: str = "cliente") -> dict:
             "espera_max_min": _minutos(max(espera)) if espera else None,
             "espera_media_min": _minutos(sum(espera, timedelta()) / len(espera)) if espera else None,
             "tiempo_atencion_medio_min": _minutos(sum(tiempos, timedelta()) / len(tiempos)) if tiempos else None,
-            "por_formato": sorted(por_formato.values(), key=lambda x: -(x["por_atender"] + x["esperando_firma"] + x["atendidos"])),
+            "por_formato": sorted(por_formato.values(), key=lambda x: -(x["por_atender"] + x["esperando_firma"]
+                                                                        + x["atendidos"] + x["no_atendidos"])),
             "por_asesor": asesores, "por_dia": dias_lista,
             "mas_antiguos": [{"id": i, "formato_nombre": FORMATOS[f]["corto"], "nombre": n, "asesor": a,
                               "espera_min": _minutos(ahora - fi)} for fi, i, f, n, a in antiguos[:10]]}
@@ -2378,6 +2515,44 @@ def _construir(h, titulo: str) -> bytes:
 def _pie_firma(ahora: datetime, solicitud_id, extra: str = "") -> str:
     return (f"Documento firmado electrónicamente por el titular a través del webchat de Sanitas Perú el "
             f"{ahora.strftime('%d/%m/%Y a las %H:%M')} (hora de Lima). Solicitud N° {solicitud_id}. {extra}").strip()
+
+
+def _pdf_no_atendido(formato: str, nombre: str, n_documento: str, tipo_documento: str, texto_motivo: str,
+                     firmado_en, ahora: datetime, solicitud_id) -> bytes:
+    """Carta al cliente: su solicitud no se pudo atender, con el motivo."""
+    from reportlab.platypus import Paragraph, Spacer
+    est = _estilos()
+    base = est["base"]
+    tipo_txt = "CE" if (tipo_documento or "").upper() == "CE" else "DNI"
+    recibida = (f", recibida el {_fecha_larga(firmado_en.astimezone(LIMA_TZ))}" if firmado_en else "")
+    h = []
+    _logo(h)
+    h.append(Paragraph(f"Lima, {_fecha_larga(ahora)}", base))
+    h.append(Spacer(1, 14))
+    h.append(Paragraph(f"Señor(a): <b>{_esc(nombre) or 'Cliente'}</b>", base))
+    if n_documento:
+        h.append(Paragraph(f"{tipo_txt} N° {_esc(n_documento)}", base))
+    h.append(Spacer(1, 14))
+    h.append(Paragraph(f"<b>Asunto:</b> Respuesta a su {_esc(FORMATOS[formato]['titulo'].lower())} "
+                       f"(Solicitud N° {solicitud_id})", base))
+    h.append(Spacer(1, 14))
+    h.append(Paragraph("De nuestra consideración:", base))
+    h.append(Spacer(1, 8))
+    h.append(Paragraph(f"En atención a su {_esc(FORMATOS[formato]['titulo'].lower())}{recibida}, le informamos que "
+                       "no ha sido posible atenderla por el siguiente motivo:", base))
+    h.append(Spacer(1, 10))
+    h.append(Paragraph(f"<b>{_esc(texto_motivo)}</b>", base))
+    h.append(Spacer(1, 10))
+    h.append(Paragraph("Si considera que se trata de un error o desea más información, puede escribirnos por el chat "
+                       "de nuestra página web www.sanitasperu.com, donde con gusto lo ayudaremos.", base))
+    h.append(Spacer(1, 18))
+    h.append(Paragraph("Atentamente,", base))
+    h.append(Spacer(1, 6))
+    h.append(Paragraph("<b>Sanitas Perú S.A. EPS</b>", base))
+    h.append(Spacer(1, 24))
+    h.append(Paragraph(f"Documento generado el {ahora.strftime('%d/%m/%Y a las %H:%M')} (hora de Lima). "
+                       f"Solicitud N° {solicitud_id}.", est["pie"]))
+    return _construir(h, "Respuesta a su solicitud")
 
 
 def _pdf_renovacion(datos: dict, contrato: str, firma_png: bytes, fotos: list, ahora: datetime,

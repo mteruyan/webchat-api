@@ -312,6 +312,10 @@
   #panel.en-tramite > :not(#tramite) { display: none !important; }
   #tramite { display: none; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; background: var(--fondo); }
   #panel.en-tramite #tramite { display: flex; }
+  button.no-atender { background: white; color: #C0392B; border: 1.5px solid #E8B4AE; }
+  button.no-atender:hover { background: #FDECEA; }
+  #tramNoAtender { display: none; margin-top: 12px; padding: 12px; border: 1.5px solid #F1C9C3; border-radius: 10px; background: #FFF8F7; }
+  #tramNoAtender .vista-previa { font-size: 12.5px; color: var(--texto-suave); margin-top: 8px; white-space: pre-wrap; }
   .chip-tarea.esperando { background: #EEF2F6; color: #4A5B70; }
   .chip-tarea.listo { background: #E3F5EC; color: #197A54; }
   #panel.en-carga > :not(#cargaPlan) { display: none !important; }
@@ -990,6 +994,19 @@ body.sofi.nav-compacta .sofi-nav .nav-usuario a#navSalir:hover { background: rgb
             <div class="tarea-acciones">
               <a class="chico gris" id="tramPdf" target="_blank" rel="noopener" style="display:none">📄 Ver formato firmado</a>
               <button id="btnTramiteAtendido" type="button">✔ Marcar como atendido</button>
+              <button id="btnTramiteNoAtender" class="no-atender" type="button">✖ No se pudo atender</button>
+            </div>
+            <div id="tramNoAtender">
+              <div class="tarea-dato" style="margin-top:0;font-weight:700;color:#C0392B">Responder al cliente que no se pudo atender</div>
+              <label for="tramNoMotivo">Motivo</label>
+              <select id="tramNoMotivo"></select>
+              <label for="tramNoDetalle" id="tramNoDetalleEtiq">Detalle para el cliente (opcional)</label>
+              <textarea id="tramNoDetalle" maxlength="500" placeholder="Ej.: Revisamos con el DNI y el contrato indicados."></textarea>
+              <div class="vista-previa" id="tramNoPrevia"></div>
+              <div class="tarea-acciones" style="margin-top:8px">
+                <button id="btnEnviarNoAtender" class="no-atender" type="button">📧 Enviar carta al cliente y cerrar</button>
+                <button id="btnCancelarNoAtender" class="chico gris" type="button">Cancelar</button>
+              </div>
             </div>
             <div id="tramReporte" style="display:none;margin-top:10px">
               <div class="tarea-dato" id="tramReporteEtiq">Reporte de siniestralidad del cliente (PDF o imagen, máx. 10 MB)</div>
@@ -4684,6 +4701,7 @@ function abrirTramite(id) {
   document.getElementById('tramEstado').textContent = '';
   document.getElementById('tramEstado').className = 'tarea-estado';
   document.getElementById('tramArchivo').value = '';
+  cerrarNoAtender();
   document.getElementById('panel').classList.add('en-tramite');
   pintarTramite();
   renderLista();
@@ -4705,6 +4723,8 @@ function pintarTramite() {
   const pdf = document.getElementById('tramPdf');
   if (firmado && t.ruta_pdf) { pdf.href = urlArchivo(t.ruta_pdf); pdf.style.display = ''; } else pdf.style.display = 'none';
   document.getElementById('btnTramiteAtendido').disabled = !firmado;
+  document.getElementById('btnTramiteNoAtender').disabled = !firmado;
+  if (!firmado) cerrarNoAtender();
   const constancia = CONSTANCIA_TRAMITE[t.formato];   // 'afiliación' | 'desafiliación' | undefined
   document.getElementById('tramReporte').style.display = (firmado && (t.formato === 'SINIESTRALIDAD' || constancia)) ? '' : 'none';
   document.getElementById('tramReporteEtiq').textContent = (constancia ? 'Constancia de ' + constancia : 'Reporte de siniestralidad') + ' del cliente (PDF o imagen, máx. 10 MB)';
@@ -4743,11 +4763,59 @@ document.getElementById('btnEnviarReporte').onclick = async () => {
     est.className = 'tarea-estado error'; est.textContent = '⚠️ ' + e.message; btn.disabled = false;
   }
 };
+// «No se pudo atender»: el backoffice elige el motivo y el cliente recibe una carta PDF por correo.
+function cerrarNoAtender() {
+  document.getElementById('tramNoAtender').style.display = 'none';
+  document.getElementById('tramNoDetalle').value = '';
+}
+function previaNoAtender() {
+  const t = tramitesBackoffice.find(x => String(x.id) === String(tramiteActivoId));
+  const sel = document.getElementById('tramNoMotivo');
+  const m = ((t && t.motivos_no_atendido) || []).find(x => x.codigo === sel.value);
+  const detalle = document.getElementById('tramNoDetalle').value.trim();
+  const otro = sel.value === 'OTRO';
+  document.getElementById('tramNoDetalleEtiq').textContent = otro ? 'Motivo que leerá el cliente (obligatorio)' : 'Detalle para el cliente (opcional)';
+  const texto = otro ? detalle : ((m ? m.texto : '') + (detalle ? ' ' + detalle : ''));
+  document.getElementById('tramNoPrevia').textContent = texto
+    ? 'El cliente leerá en la carta: «' + texto + '»'
+    : 'Escribe el motivo que leerá el cliente.';
+}
+document.getElementById('btnTramiteNoAtender').onclick = () => {
+  const t = tramitesBackoffice.find(x => String(x.id) === String(tramiteActivoId));
+  if (!t) return;
+  const caja = document.getElementById('tramNoAtender');
+  if (caja.style.display !== 'none') { cerrarNoAtender(); return; }
+  document.getElementById('tramNoMotivo').innerHTML = (t.motivos_no_atendido || [])
+    .map(m => `<option value="${escapeHtml(m.codigo)}">${escapeHtml(m.etiqueta)}</option>`).join('');
+  document.getElementById('tramNoDetalle').value = '';
+  document.getElementById('tramEstado').textContent = '';
+  document.getElementById('btnEnviarNoAtender').disabled = false;
+  caja.style.display = 'block';
+  previaNoAtender();
+};
+document.getElementById('tramNoMotivo').onchange = previaNoAtender;
+document.getElementById('tramNoDetalle').oninput = previaNoAtender;
+document.getElementById('btnCancelarNoAtender').onclick = cerrarNoAtender;
+document.getElementById('btnEnviarNoAtender').onclick = () => {
+  const est = document.getElementById('tramEstado');
+  const btn = document.getElementById('btnEnviarNoAtender');
+  const codigo = document.getElementById('tramNoMotivo').value;
+  const detalle = document.getElementById('tramNoDetalle').value.trim();
+  est.className = 'tarea-estado';
+  if (!codigo) { est.className = 'tarea-estado error'; est.textContent = 'Elige el motivo.'; return; }
+  if (codigo === 'OTRO' && detalle.length < 10) { est.className = 'tarea-estado error'; est.textContent = 'Escribe el motivo que leerá el cliente (mínimo 10 caracteres).'; return; }
+  if (!ws || ws.readyState !== WebSocket.OPEN) { est.className = 'tarea-estado error'; est.textContent = 'Sin conexión. Intenta de nuevo.'; return; }
+  btn.disabled = true;
+  est.textContent = 'Generando la carta y enviando el correo…';
+  ws.send(JSON.stringify({ type: 'tramite_no_atender', payload: { id: Number(tramiteActivoId), codigo, detalle } }));
+};
 function resultadoTramite(p) {
+  if (p.ok && p.no_atendido) { mostrarAvisoTarea('✅ Carta enviada a ' + (p.correo || 'el cliente') + '. Trámite cerrado como «no se pudo atender».'); salirTramite(); renderLista(); return; }
   if (p.ok && p.enviado) { mostrarAvisoTarea('✅ Reporte enviado a ' + (p.correo || 'el cliente') + '. Trámite atendido.'); salirTramite(); renderLista(); return; }
   if (p.ok) { mostrarAvisoTarea('✅ Trámite marcado como atendido.'); salirTramite(); renderLista(); return; }
   const est = document.getElementById('tramEstado');
-  est.className = 'tarea-estado error'; est.textContent = '⚠️ ' + (p.motivo || 'No se pudo marcar como atendido.');
+  est.className = 'tarea-estado error'; est.textContent = '⚠️ ' + (p.motivo || (p.no_atendido ? 'No se pudo enviar la carta.' : 'No se pudo marcar como atendido.'));
+  document.getElementById('btnEnviarNoAtender').disabled = false;
   pintarTramite();
 }
 // Sube uno o varios PDF de planes al bucket (uno por uno) y devuelve sus rutas.
