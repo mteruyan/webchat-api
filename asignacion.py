@@ -30,6 +30,7 @@ import logging
 from datetime import datetime, timezone, timedelta
 from db import get_connection, release_connection
 import supervisor
+import respaldo
 
 LIMA_TZ = timezone(timedelta(hours=-5))
 logger = logging.getLogger(__name__)
@@ -478,11 +479,48 @@ async def intentar_asignar_conversacion(conversacion_id: int, manager, silencios
     return {"asesor_id": asesor_id, "nombre_display": nombre_display}
 
 
+def _mover_colas_a_respaldo() -> list:
+    """Campañas con respaldo (ej. Medicamentos Express) que cerraron o se quedaron sin asesoras disponibles
+    (conectadas y sin pausa): sus conversaciones EN COLA pasan de inmediato a la campaña de respaldo,
+    conservando su entrada_cola. Devuelve [(conversacion_id, campana_origen, respaldo, motivo)]."""
+    movidas = []
+    conn = get_connection()
+    try:
+        with conn.cursor() as cur:
+            for campana_id, codigo, _respaldo in respaldo.campanas_con_respaldo(cur):
+                cur.execute("SELECT 1 FROM conversaciones WHERE estado = 'en_cola' AND campana_id = %s LIMIT 1",
+                            (campana_id,))
+                if cur.fetchone() is None:
+                    continue    # cola vacía: ni siquiera se valida el horario
+                respaldo_id, motivo = respaldo.motivo_para_respaldo(cur, campana_id)
+                if not respaldo_id:
+                    continue
+                for cid in respaldo.mover_cola_a_respaldo(cur, campana_id, respaldo_id):
+                    movidas.append((cid, codigo, respaldo_id, motivo))
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        raise
+    finally:
+        release_connection(conn)
+    for cid, codigo, respaldo_id, motivo in movidas:
+        logger.info("Conversación %s en cola de %s pasó a la campaña de respaldo %s (%s)",
+                    cid, codigo, respaldo_id, motivo)
+    return movidas
+
+
 async def reintentar_cola(manager) -> int:
     """Red de seguridad (cada 30 s, desde main._revisar_colas): asigna las conversaciones en cola si alguna asesora
     de su campaña puede recibir. Cubre los casos en que la asignación inmediata no llegó a correr (el cliente cerró
     o perdió la conexión justo al derivarse) y los cupos que se liberan sin que la asesora cierre (cierre o
-    transferencia del supervisor, transferencia, envío al bot, cambio de cupo o de campañas). Devuelve cuántas asignó."""
+    transferencia del supervisor, transferencia, envío al bot, cambio de cupo o de campañas). Devuelve cuántas asignó.
+    Antes, las colas de campañas con respaldo que cerraron o se quedaron sin asesoras pasan a su respaldo."""
+    try:
+        movidas = await asyncio.to_thread(_mover_colas_a_respaldo)
+        if movidas:
+            await supervisor.notificar_estado_global_a_todos(manager)
+    except Exception:  # noqa: BLE001 — si falla, la cola sigue como estaba
+        logger.exception("No se pudieron mover las colas a su campaña de respaldo")
     conn = get_connection()
     try:
         with conn.cursor() as cur:

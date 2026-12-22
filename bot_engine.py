@@ -34,6 +34,7 @@ import archivos_cliente
 import planes
 import cartas_tarifas
 import linea_preferente
+import respaldo
 from api_handlers import (
     validar_horario_consultas, consulta_doi, listar_distritos, update_doi_distrito,
     seleccionar_direccion, registrar_direccion, crear_doi_nuevo, procesar_receta, trae_escoge,
@@ -734,17 +735,34 @@ def _avanzar(cur, conversacion_id: int, nodo_actual: str, variables: dict) -> li
             nodo_actual = nodo["subflujo_codigo"]
 
         elif tipo == "derivar_asesor":
+            # Campaña de respaldo (ej. Medicamentos Express -> Entrega de medicamentos): si la campaña destino está
+            # fuera de horario o no tiene ninguna asesora disponible (conectada y sin pausa), la conversación va
+            # directo a la campaña de respaldo, sin mensaje de fuera de horario.
+            destino_id = nodo["destino_campana_id"]
+            desviada = False
+            try:
+                respaldo_id, motivo_respaldo = respaldo.motivo_para_respaldo(cur, destino_id)
+            except Exception:  # noqa: BLE001 — ante la duda, se deriva a la campaña original
+                logger.exception("Conversación %s: no se pudo evaluar la campaña de respaldo", conversacion_id)
+                respaldo_id, motivo_respaldo = None, None
+            if respaldo_id:
+                logger.info("Conversación %s: campaña %s -> respaldo %s (%s)",
+                            conversacion_id, destino_id, respaldo_id, motivo_respaldo)
+                destino_id, desviada = respaldo_id, True
+
             # El horario se revisa al inicio de cada flujo, pero el cliente puede terminarlo horas después (p. ej.
             # empezó la receta a las 5 pm y la subió a las 10 pm). Si la campaña ya cerró, NO se deja en cola:
             # recibe el mensaje de fuera de horario de la campaña y vuelve al menú principal.
-            texto_fuera = _fuera_de_horario_campana(cur, nodo["destino_campana_id"])
+            texto_fuera = _fuera_de_horario_campana(cur, destino_id)
             if texto_fuera:
                 eventos.append({"type": "mensaje_bot", "payload": {"texto": texto_fuera}})
                 _guardar_mensaje(cur, conversacion_id, "bot", "texto", texto_fuera)
                 logger.info("Conversación %s: campaña %s fuera de horario al derivar; vuelve al menú",
-                            conversacion_id, nodo["destino_campana_id"])
-                nodo_actual = ((nodo["accion_config"] or {}).get("fuera_horario_codigo")
-                               or NODO_MENU_FUERA_HORARIO)
+                            conversacion_id, destino_id)
+                # Si ya se desvió al respaldo y este también cerró, vuelve al menú (el fuera_horario_codigo del
+                # nodo original apunta justamente al respaldo: seguirlo repetiría el mensaje).
+                nodo_actual = NODO_MENU_FUERA_HORARIO if desviada else (
+                    (nodo["accion_config"] or {}).get("fuera_horario_codigo") or NODO_MENU_FUERA_HORARIO)
                 continue
             texto = sustituir_variables(nodo["texto"], variables)
             eventos.append({"type": "mensaje_bot", "payload": {"texto": texto, "imagen_url": sustituir_variables(nodo["imagen_url"], variables)}})
@@ -753,7 +771,7 @@ def _avanzar(cur, conversacion_id: int, nodo_actual: str, variables: dict) -> li
                 """UPDATE conversaciones
                    SET estado = 'en_cola', campana_id = %s, nodo_actual = NULL, entrada_cola = %s
                    WHERE id = %s""",
-                (nodo["destino_campana_id"], datetime.now(LIMA_TZ), conversacion_id),
+                (destino_id, datetime.now(LIMA_TZ), conversacion_id),
             )
             eventos.append({"type": "en_cola", "payload": {}})
             break  # deja de ser responsabilidad del bot; el motor de asignación toma desde acá
