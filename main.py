@@ -65,6 +65,7 @@ import verificacion_whatsapp
 import monitoreo
 import encuesta
 import archivos_cliente
+import conexiones
 import seguimiento
 import avisos_cliente
 import planes
@@ -1172,6 +1173,30 @@ def ver_archivo_receta(ruta: str, token: str | None = None, descargar: bool = Fa
     return RedirectResponse(url)
 
 
+# Archivos cuya ruta quedó publicada en un log (rendimiento.zip) del repositorio de GitHub: /receta-correo no los abre
+# (sí se ven en Sofi Desk). Se guarda solo la huella SHA-256 de cada ruta, para no volver a publicarlas.
+# Para quitar este bloqueo basta con dejarlo así: _RECETAS_EXPUESTAS = frozenset()
+_RECETAS_EXPUESTAS = frozenset("""
+00a0bfa3ed3da219 06de78fe5b627e19 08b8452869e20ce3 0f61711121ddaae4 104cd2f81cfe5c4b 13c1901f580d46c0 17965d6677261ae0
+18d270234cbf4a14 194b4fea8d6e970b 1a3e16ba5604fd1a 1aa1e86503a25803 1bffedd56e485d21 1d82b8438898e97b 1e03597a08550f37
+1f40e35600f6e256 20a90b70d3f5dbb0 286f0cf8fcce5b88 290925632cd746cd 2b0b15a89af0b963 2dfad916fe3328a5 2e434ca528c1eda8
+2f11652eb7c68172 2fbc5fa44f74f047 34417b154f447bfd 348d28d2cc321e81 3b090644a70fe19c 3d7759bab4d1a7e7 41fd9ef2dceb6aa9
+42477cb3366a0391 46f0bf7931b4b03e 4ba4d3ec15ae7e11 4c4651d5838ed004 4cd5d7908be5b1a6 5321df068d191ac3 54e0ec90afb86d13
+555bc5b96e7ef4ba 56f69244c69a51ef 5c6849b58f68343c 5cf86608340d540e 5eb6b6dbb60d335d 5ecc8ee513046cc9 60772626224666c6
+6304606ed2d462b6 63aaed7a2ded2714 64484046ec881165 658467f776b7ebda 6ba3a19c78a0ef70 6f2816cdbcf1f3af 6f8e40a90dd25960
+7158fb3a2259a1fd 716a25a1a84452b2 72db225ab0940ed8 76652868d393df11 773375b05c7a0d3e 7c50cc9dc8183efd 7d7a641752f4885c
+800bf7506c040475 8030aac6323f5f62 82754caed8055219 82c47846b41d16ec 83ec25f9b40d866d 8b6e8bf46260555c 8ebb4dda5208253c
+918b5e83deabb057 97871fc129787521 9c3b68e94e583c52 9c76ab4acefbcc4d 9c7d7fe433c9b339 a1baeae50d9a578d a316f232ea5fcb3a
+a60253e3063b019d acc158478ab0e36f ad98bed0df218f09 ae6848c0f81c6e73 aea1baa484cd234b aeb630e18ca53d96 b0436db33c6bdb99
+b0b1e1eba132ca81 b1fe5d0c01331eb4 b26e36c49dc9f330 b62ceaed8c530fed b6751e3589805996 b6c3bbc32bdecb28 bd1d920dd9dec5a4
+bfb06c87b120743d c028ad845d3e6ca9 c13ed54605f26f56 ca329c6c944235e1 ccd96bbec204ce17 cd7f95ed1b6fe85c cd8527a68c253212
+cfb544a27ff9f6f9 d105ccdf5dae6984 d1fbc3bfc6e6b8bb db74bbddd73138ce dd6a2b91a682f516 dfd20c45ce7df9d3 e0dcfa63413b7ac9
+e10518b4804a6e0c e29c079d0b4a10a8 e3395bcd7a075f57 e417989b38cf23c6 e60c8aaa7c0e1e59 e956ba40aeffaf9f eb06f7072658b9eb
+ecb5b1a0e1b8d588 ee18675cee17b6f5 ee55aba043d87cf1 f02dd1408f9acdb7 f2cac1e69c17db3c f405bd896a83653b f4fbabf9de8499f0
+f7079e313c6cf8cd f7cd559372e97964 f9c86db7b904401a fcd8e626cf8f0dca
+""".split())
+
+
 @app.get("/receta-correo")
 def ver_receta_correo(ruta: str):
     """
@@ -1191,6 +1216,10 @@ def ver_receta_correo(ruta: str):
     rutas = [r.strip() for r in (ruta or "").split(",") if r.strip()][:10]
     if not rutas or any(".." in r or not r.startswith("webchat/") for r in rutas):
         raise HTTPException(status_code=400, detail="Ruta inválida")
+    if any(hashlib.sha256(r.encode()).hexdigest()[:16] in _RECETAS_EXPUESTAS for r in rutas):
+        return HTMLResponse("<meta charset='utf-8'><p style='font:16px system-ui;padding:24px'>Este enlace fue desactivado "
+                            "por seguridad. Pide la receta a tu contacto de Sanitas.</p>", status_code=403,
+                            headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
     if len(rutas) == 1:
         return RedirectResponse(_generar_url_firmada(rutas[0], minutos=15))
 
@@ -1214,6 +1243,12 @@ h1{{font-size:18px;margin:18px 16px 4px}} p{{margin:0 16px 14px;color:#4A5B70;fo
 <body><h1>📄 Receta en {len(rutas)} imágenes</h1><p>Enlaces válidos por 60 minutos. Si vencen, vuelve a abrir el enlace del correo.</p>
 <div class="g">{"".join(tarjetas)}</div></body></html>"""
     return HTMLResponse(pagina, headers={"Cache-Control": "no-store", "X-Robots-Tag": "noindex"})
+
+
+@app.get("/receta-correo/{vence}/{firma}")
+def ver_receta_correo_firmada(vence: str, firma: str, ruta: str):
+    """Formato con firma y vencimiento que se usó por poco tiempo: los correos que ya salieron así siguen abriendo."""
+    return ver_receta_correo(ruta)
 
 
 # Orígenes externos permitidos para /widget/redirigir — un enlace generado
@@ -9235,6 +9270,32 @@ def rendimiento_dashboard(desde: str, hasta: str, authorization: str | None = He
     return monitoreo.datos(f_desde, f_hasta, {
         "ws_widget": widget, "ws_asesores": asesores, "ws_supervisores": supervisores,
         "bd_en_uso": _bd_en_uso(), "bd_max": _db_max_conexiones(), "hilos": threading.active_count()})
+
+
+def _filtro_conexiones(desde: str, hasta: str, campana_id: int | None, authorization: str | None):
+    """Solo supervisores: el supervisor máximo ve a todos; el de campaña, a los asesores de sus campañas."""
+    alcance = supervisor.obtener_alcance(_verificar_supervisor(authorization))
+    d_desde, d_hasta, _, _ = _rango_dashboard(desde, hasta)
+    if (d_hasta - d_desde).days >= conexiones.MAX_DIAS:
+        raise HTTPException(status_code=400, detail=f"Elige un rango de hasta {conexiones.MAX_DIAS} días")
+    return d_desde, d_hasta, supervisor.campanas_efectivas(alcance, campana_id)
+
+
+@app.get("/dashboard/conexiones")
+def conexiones_dashboard(desde: str, hasta: str, campana_id: int | None = None, authorization: str | None = Header(None)):
+    """Vista «Conexión»: horas conectadas, pausas y desconexiones por asesor y por día. Ver conexiones.py."""
+    return conexiones.datos(*_filtro_conexiones(desde, hasta, campana_id, authorization))
+
+
+@app.get("/dashboard/conexiones.xlsx")
+def conexiones_excel(desde: str, hasta: str, campana_id: int | None = None, authorization: str | None = Header(None)):
+    d1, d2, campanas_filtro = _filtro_conexiones(desde, hasta, campana_id, authorization)
+    return Response(
+        content=conexiones.exportar_xlsx(d1, d2, campanas_filtro),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={"Content-Disposition": f'attachment; filename="conexion_asesores_{d1.isoformat()}_a_{d2.isoformat()}.xlsx"',
+                 "Cache-Control": "no-store"},
+    )
 
 
 def _db_max_conexiones() -> int:
